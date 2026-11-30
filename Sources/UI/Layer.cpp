@@ -198,6 +198,20 @@ namespace UI
         return canvas;
     }
 
+    Canvas Layer::Begin(const Rect &dirty)
+    {
+        // Do not silently turn a partial animation into a full hi-res upload.
+        const Rect r = Intersect(dirty, m_hiRes ? Rect{} : m_area);
+        Surface pixels = m_surface;
+        if (!r.Empty())
+            pixels.origin += (r.x - m_area.x) * pixels.stepX + (r.y - m_area.y) * pixels.stepY;
+        pixels.width = std::max<s32>(0, r.w);
+        pixels.height = std::max<s32>(0, r.h);
+        Canvas canvas(pixels, r.x, r.y);
+        canvas.FillRect(r, Rgb(0, 0, 0));
+        return canvas;
+    }
+
     bool Layer::Present(const Surface &screen) const
     {
         return Present(screen, Rect{ 0, 0, 0, 0 });

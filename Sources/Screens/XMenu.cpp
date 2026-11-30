@@ -20,6 +20,7 @@
 #include "UI/ScreenBuffer.hpp"
 #include "UI/Layer.hpp"
 #include "UI/Theme.hpp"
+#include "UI/Motion.hpp"
 
 namespace OneScreen
 {
@@ -125,6 +126,7 @@ namespace OneScreen
         }
         if (!s_shown)
         {
+            UI::Motion::Reset(UI::Motion::Screen::XMenu);
             s_layer.Hide();
             UI::ScreenBuffer::GiveBack(Owner);
             return false;
@@ -133,6 +135,7 @@ namespace OneScreen
         u8 *const pixels = UI::ScreenBuffer::Borrow(Owner, fresh);
         if (pixels == nullptr)
         {
+            UI::Motion::Reset(UI::Motion::Screen::XMenu);
             s_layer.Hide();
             return false;   // another screen holds it: next frame
         }
@@ -151,19 +154,22 @@ namespace OneScreen
                 return false;
             redraw = true;
         }
-        if (redraw)
+        UI::Motion::Begin(UI::Motion::Screen::XMenu, fresh, s_layer.CanAnimate());
+        if (redraw || UI::Motion::Active(UI::Motion::Screen::XMenu))
         {
             XMenuView view;
             view.cursor = s_viewCursor;
             view.opening = s_viewOpening;
             s_layoutLock.Lock();
             view.enabled = s_enabledMask;
-            UI::Canvas canvas = s_layer.Begin();
-            DrawXMenu(canvas, view);
+            UI::Motion::Render(UI::Motion::Screen::XMenu, s_layer, redraw,
+                               [&](UI::Canvas &canvas) { DrawXMenu(canvas, view); });
+            UI::Motion::End();
             s_layoutLock.Unlock();
             s_drawnVersion = version;
             s_drawnGameFont = gameFont;
         }
+        UI::Motion::End(false);
         return s_layer.Present(fb);
     }
 

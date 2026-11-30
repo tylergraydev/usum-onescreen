@@ -163,6 +163,39 @@ The host test (`tests/theme_test.cpp`) draws the same demo with a
 synthetic font and icons and without any, as
 `analysis/private/theme-preview-*.ppm`.
 
+## Menu motion
+
+`[display] ui_motion = on` (default) eases the X-menu arrow, Party selection
+frame and Bag-list arrow over eight top-screen callbacks using integer
+quadratic ease-out. Party-list and Bag party-panel HP bars ease in either
+direction over 24 callbacks. Numbers and input selection update immediately;
+only the drawn frame/bar moves. A new target starts at the displayed value.
+Opening or borrowing a fresh layer snaps to the first target. Replaced members
+and maximum-HP changes snap; view identity hashes cannot distinguish identical
+members because these views do not expose persistent Pokemon IDs.
+
+Motion state uses fixed storage and no clock or allocation. A changed view gets
+one full redraw. At 1x, animation reconstructs only the previous/current cursor
+union and each active HP bar through bounded layer sub-surfaces; a busy view lock
+accumulates damage until drawn, including the exact final frame. Other cells and
+static sections are culled, and X-menu sun rings evaluate only clipped pixels.
+Idle frames do no redraw work. The usual layer presentation is unchanged.
+Hi-res X-menu, Party and Bag layers **snap**: their backend's `area` places the
+quad, while a dirty publication tiles the whole texture region and flushes the
+atlas (possibly copying the atlas after a swap). It cannot upload a dirty rect
+through the current interface. Repeating that work for 8/24 frames is avoided;
+motion remains available on the 1x fallback without another image buffer.
+Opening slide/fade is omitted: this layer path would require extra full redraws
+or a presentation change. Battle and summary rendering remain instantaneous.
+
+`ui_motion = off` restores the original pixels and drawing order. Host checks
+in `tests/check_motion.py` expand the Makefile source lists into direct MSVC
+commands, run easing/settling/setting tests, render existing previews with
+motion explicitly off, and compare eight SHA-256 hashes captured from `HEAD`.
+The preview tests also exercise the guarded 2.5x layer path. Commands are saved
+under `tests/build/motion-commands.json`. Run from the repository root:
+`python tests/check_motion.py`; make and WSL are unnecessary.
+
 ## Restyle plan (next step, one session per screen)
 
 Each screen only changes its own `Sources/Screens/*` drawing code and uses
