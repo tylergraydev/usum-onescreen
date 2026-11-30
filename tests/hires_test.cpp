@@ -331,8 +331,116 @@ static void LayerLifecycle()
     Layer::s_hiRes = {};
 }
 
+static Rect partialSeen;
+static unsigned partialCalls = 0;
+static bool PresentRects(u32, const Surface &, const Rect &, const Rect *texels, unsigned count)
+{ assert(count != 0); partialSeen = texels[0]; ++partialCalls; return accept; }
+static void PartialLifecycle()
+{
+    Layer::s_hiRes = HiResBackend{Ready, Setup, Present, Hide};
+    Layer::s_hiRes.presentRects = PresentRects;
+    std::vector<u8> screenBytes(400 * 240 * 4), fallback(20 * 20 * 4);
+    Surface screen{screenBytes.data(), 4, 400 * 4, PixelFormat::RGBA8, 400, 240};
+    Layer layer;
+    const Rect area{10, 20, 20, 20}, skip{12, 22, 2, 2};
+    assert(layer.SetupHiRes(screen, area, 6, 0, fallback.data(), fallback.size()));
+    assert(layer.CanAnimate());
+    layer.Begin().FillRect(area, Rgb(30, 50, 70)); layer.Present(screen, skip);
+    const auto initial = staging.data;
+    Canvas partial = layer.Begin(Rect{11, 21, 3, 3});
+    assert(partial.Scale() == HiResScale);
+    partial.SetClip(Rect{0, 0, 400, 240}); partial.ResetClip();
+    partial.FillRect(area, Rgb(30, 50, 70));
+    layer.Present(screen, skip);
+    assert(partialCalls == 1 && partialSeen.x == 0 && partialSeen.y == 0 && partialSeen.w == 15 && partialSeen.h == 15);
+    assert(staging.data == initial); // corner alpha and skip match a full publication
+    accept = false;
+    layer.Begin(Rect{19, 29, 2, 2}).FillRect(area, Rgb(120, 40, 80));
+    layer.Present(screen, skip);
+    assert(partialCalls == 2);
+    accept = true;
+    dirtySeen = false; layer.Present(screen, skip);
+    assert(dirtySeen); // failed partial is retained and retried via persistent stage
+    layer.Begin(Rect{17, 27, 2, 2});
+    layer.Begin().FillRect(area, Rgb(30, 50, 70));
+    const unsigned before = partialCalls;
+    layer.Present(screen, skip);
+    assert(partialCalls == before && staging.data == initial); // full Begin supersedes damage
+    staging.Guards(); layer.Hide(); Layer::s_hiRes = {};
+}
+
+static void GeometryCoordinates()
+{
+    const auto draw = [](Canvas &c) {
+        c.FillRect(Rect{12, 8, 80, 64}, Rgb(30, 50, 70));
+        c.FillTriangle(40.2f, 19.4f, 69.8f, 53.6f, 27.8f, 57.2f, Rgb(240, 70, 80, 190));
+        c.Line(14.3f, 16.7f, 83.9f, 61.2f, 1.7f, Rgb(20, 220, 100, 170));
+        c.FillRoundRect(Rect{19, 15, 65, 51}, 15, Rgb(180, 110, 50, 130));
+        c.StrokeRoundRect(Rect{22, 18, 58, 43}, 13, Rgb(210, 230, 110), 2);
+    };
+    for (float scale : {1.f, HiResScale})
+    {
+        Image full((s32)(80 * scale), (s32)(64 * scale));
+        Canvas whole(full.surface, 12, 8, scale); draw(whole);
+        // Different sub-surface origins and fractional device boundaries must
+        // keep the same geometry, not merely approximately the same coverage.
+        for (int y : {2, 10, 24}) for (int x : {2, 14, 32})
+        {
+            const int dx = (int)(x * scale), dy = (int)(y * scale);
+            Image sub((s32)(18 * scale), (s32)(16 * scale));
+            Canvas clipped(sub.surface, 12 + x, 8 + y, scale,
+                scale == 1.f ? 0 : dx, scale == 1.f ? 0 : dy);
+            draw(clipped);
+            for (int row = 0; row < sub.surface.height; ++row)
+                assert(std::memcmp(sub.surface.origin + row * sub.surface.stepY,
+                    full.surface.origin + (dy + row) * full.surface.stepY + dx * 4,
+                    (size_t)sub.surface.width * 4) == 0);
+            sub.Guards();
+        }
+        full.Guards();
+    }
+}
+
+static void PartialTiles()
+{
+    constexpr int w = 64, h = 48;
+    Image source(w, h);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w * 4; ++x) source.surface.origin[y * w * 4 + x] = (u8)(x + y);
+    std::vector<u8> front(w * h * 4), back(w * h * 4);
+    TileQuadRegion(source.surface, Rect{0, 0, w, h}, back.data(), w, h);
+    for (const Rect change : {Rect{9, 7, 17, 18}, Rect{0, 0, 1, 1}, Rect{63, 47, 1, 1}})
+    {
+        auto tiled = back;
+        for (int y = change.y; y < change.Bottom(); ++y)
+            for (int x = change.x; x < change.Right(); ++x)
+                std::memset(source.surface.origin + y * w * 4 + x * 4, 0x37, 4);
+        TileQuadRegion(source.surface, Rect{0, 0, w, h}, front.data(), w, h);
+        const Rect tiles = QuadTileRect(change, w, h);
+        CopyQuadTiles(front.data(), back.data(), tiles, w);
+        assert(back == front);
+        assert(QuadTileRowBytes(tiles) == (size_t)tiles.w * 32);
+        for (int row = 0; row < tiles.h / 8; ++row)
+        {
+            const size_t at = QuadTileRowOffset(tiles, w, row);
+            assert(at == (size_t)((tiles.y / 8 + row) * (w / 8) + tiles.x / 8) * 256);
+            assert(at + QuadTileRowBytes(tiles) <= back.size());
+        }
+        Surface sub = source.surface;
+        sub.origin += change.y * sub.stepY + change.x * sub.stepX;
+        sub.width = change.w; sub.height = change.h;
+        TileQuadRegion(sub, change, tiled.data(), w, h);
+        assert(tiled == front);
+    }
+    assert(QuadTileRect(Rect{-4, -4, 5, 5}, w, h).w == 8);
+    assert(QuadTileRect(Rect{w, h, 1, 1}, w, h).Empty());
+}
+
 int main()
 {
+    GeometryCoordinates();
+    PartialTiles();
+    PartialLifecycle();
     ScaleOne(); Primitives(); TextLayout(); AtlasAndGeometry(); AllocationAndBands(); LayerLifecycle();
     std::puts("hires: scale-1, primitives, masks, layout, atlas and live fallback OK");
 }

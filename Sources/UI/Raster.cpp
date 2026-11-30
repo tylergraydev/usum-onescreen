@@ -120,8 +120,8 @@ namespace UI
         ResetClip();
     }
 
-    Canvas::Canvas(const Surface &surface, s32 originX, s32 originY, float scale)
-        : m_scale(scale > 0.f ? scale : 1.f), m_surface(surface), m_ox(originX), m_oy(originY)
+    Canvas::Canvas(const Surface &surface, s32 originX, s32 originY, float scale, s32 deviceX, s32 deviceY)
+        : m_scale(scale > 0.f ? scale : 1.f), m_surface(surface), m_ox(originX), m_oy(originY), m_deviceX(deviceX), m_deviceY(deviceY)
     {
         ResetClip();
     }
@@ -590,7 +590,7 @@ namespace UI
 
     Canvas Canvas::DeviceCanvas(void) const
     {
-        Canvas device(m_surface);
+        Canvas device(m_surface, m_deviceX, m_deviceY);
         const s32 x = (s32)std::floor(DeviceX(m_clip.x)), y = (s32)std::floor(DeviceY(m_clip.y));
         device.SetClip(Rect{ x, y, (s32)std::ceil(DeviceX(m_clip.Right())) - x,
                                   (s32)std::ceil(DeviceY(m_clip.Bottom())) - y });
@@ -605,8 +605,11 @@ namespace UI
         Canvas device = DeviceCanvas();
         const float x0 = DeviceX(r.x), y0 = DeviceY(r.y), w = r.w * m_scale, h = r.h * m_scale;
         const float t = std::min((float)thickness * m_scale, rad);
-        for (s32 y = (s32)std::floor(y0); y < (s32)std::ceil(y0 + h); y++)
-            for (s32 x = (s32)std::floor(x0); x < (s32)std::ceil(x0 + w); x++)
+        const Rect bounds = Intersect(Rect{(s32)std::floor(x0), (s32)std::floor(y0),
+            (s32)std::ceil(x0 + w) - (s32)std::floor(x0),
+            (s32)std::ceil(y0 + h) - (s32)std::floor(y0)}, device.GetClip());
+        for (s32 y = bounds.y; y < bounds.Bottom(); y++)
+            for (s32 x = bounds.x; x < bounds.Right(); x++)
             {
                 const float px = x + .5f - x0, py = y + .5f - y0;
                 const float dx = std::max(0.f, std::max(rad - px, px - (w - rad)));

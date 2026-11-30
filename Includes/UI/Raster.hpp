@@ -90,8 +90,10 @@ namespace UI
         explicit Canvas(const Surface &surface);
         // Surface pixel (0, 0) is drawn as point (originX, originY), so code
         // that draws in screen coordinates can draw into an off-screen Layer
-        // that covers only part of the screen.
-        Canvas(const Surface &surface, s32 originX, s32 originY, float scale = 1.0f);
+        // that covers only part of the screen. deviceX/Y locate a restricted
+        // sub-surface in the full layer's device grid; use exact scaled offsets.
+        Canvas(const Surface &surface, s32 originX, s32 originY, float scale = 1.0f,
+               s32 deviceX = 0, s32 deviceY = 0);
         float Scale(void) const { return m_scale; }
         // Smooth mask with fractional screen dimensions (native font sheets).
         void DrawMaskSized(float x, float y, const u8 *mask, s32 w, s32 h, s32 stride,
@@ -134,8 +136,8 @@ namespace UI
 
     private:
         Canvas DeviceCanvas(void) const;
-        float DeviceX(float x) const { return (x - m_ox) * m_scale; }
-        float DeviceY(float y) const { return (y - m_oy) * m_scale; }
+        float DeviceX(float x) const { return (x - (m_ox - m_deviceX / m_scale)) * m_scale; }
+        float DeviceY(float y) const { return (y - (m_oy - m_deviceY / m_scale)) * m_scale; }
         void ScaledRound(const Rect &r, s32 radius, Color c, s32 thickness);
         float m_scale = 1.0f;
         void Span(s32 x0, s32 x1, s32 y, Color c);
@@ -146,6 +148,9 @@ namespace UI
 
         Surface m_surface;
         s32     m_ox = 0, m_oy = 0;
+        // Position of this bounded surface in its full layer's device space.
+        // Geometry keeps the full-layer arithmetic, including float rounding.
+        s32     m_deviceX = 0, m_deviceY = 0;
         Rect    m_clip;
     };
 }

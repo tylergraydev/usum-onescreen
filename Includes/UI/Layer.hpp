@@ -24,6 +24,8 @@ namespace UI
         u32 (*generation)(void) = nullptr; // destructive debug texture changes
         void (*bands)(u32 slot, const Surface &screen, const Rect &area) = nullptr;
         bool (*valid)(u32 slot, const Surface &pixels) = nullptr;
+        // Optional dirty publication; texels are relative to the persistent layer surface.
+        bool (*presentRects)(u32 slot, const Surface &pixels, const Rect &area, const Rect *texels, unsigned count) = nullptr;
     };
 
     // An off-screen copy of one rounded-rect area of a screen. Draw into it
@@ -57,10 +59,9 @@ namespace UI
         // A canvas in screen coordinates, clipped to the area and cleared to
         // black (what antialiased edges at the corners blend against).
         Canvas Begin(void);
-        // Restricted 1x sub-surface: even SetClip/ResetClip cannot escape it.
-        // Hi-res publication has no partial-upload contract; callers must snap.
+        // Restricted sub-surface: even SetClip/ResetClip cannot escape it.
         Canvas Begin(const Rect &dirty);
-        bool CanAnimate(void) const { return !m_hiRes; }
+        bool CanAnimate(void) const { return !m_hiRes || s_hiRes.presentRects != nullptr; }
         // Copies the layer onto screen (which Matches it). Top (400px)
         // surfaces use screen.squeeze about x=200, sampling source corners.
         // Full-screen areas also write cached pillarbox columns outside their
@@ -97,7 +98,10 @@ namespace UI
         bool    m_hiRes = false, m_preferHiRes = false;
         u32     m_slot = 0, m_generation = 0;
         s32     m_radius = 0;
-        mutable bool m_dirty = false;
+        mutable bool m_dirty = false; // full publication supersedes partial damage
+        static constexpr unsigned MaxDirty = 32;
+        mutable Rect m_dirtyTexels[MaxDirty] = {};
+        mutable unsigned m_dirtyCount = 0;
         bool m_begun = false;
     };
 }

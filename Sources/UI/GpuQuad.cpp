@@ -287,6 +287,43 @@ namespace UI
         Pillarbox::Off, Pillarbox::Off, Pillarbox::Off, Pillarbox::Off };
     static u32 s_front = OffTex, s_back = OffBack;
     static bool s_pendingDirty = false, s_backSynced = true, s_activeTest = false;
+    // Protected by s_contentLock, including hook-side ownership transfer.
+    struct WrittenRects {
+        Rect rects[32] = {}; unsigned count = 0;
+        void Add(const Rect &r) {
+            if (r.Empty()) return;
+            if (count < 32) { rects[count++] = r; return; }
+            Rect &a = rects[31];
+            const s32 x = std::min(a.x, r.x), y = std::min(a.y, r.y);
+            a = Rect{x, y, std::max(a.Right(), r.Right()) - x, std::max(a.Bottom(), r.Bottom()) - y};
+        }
+    };
+    static WrittenRects s_written, s_staleTiles;
+    static bool s_writtenWholeAtlas = false;
+    static void FlushRect(const Rect &r)
+    {
+        const Rect tiles = QuadTileRect(r, TexW, TexH);
+        for (s32 row = 0; row < tiles.h / 8; ++row)
+            svcFlushProcessDataCache(CUR_PROCESS_HANDLE,
+                s_scratch + s_back + QuadTileRowOffset(tiles, TexW, row), QuadTileRowBytes(tiles));
+    }
+    static void SyncBack(void)
+    {
+        if (s_backSynced) return;
+        if (s_staleTiles.count == 0) // destructive debug publication: safe full fallback
+        {
+            std::memcpy((void *)(s_scratch + s_back), (const void *)(s_scratch + s_front), AtlasBytes);
+            svcFlushProcessDataCache(CUR_PROCESS_HANDLE, s_scratch + s_back, AtlasBytes);
+        }
+        else for (unsigned i = 0; i < s_staleTiles.count; ++i)
+        {
+            CopyQuadTiles((const u8 *)(s_scratch + s_front), (u8 *)(s_scratch + s_back),
+                QuadTileRect(s_staleTiles.rects[i], TexW, TexH), TexW);
+            FlushRect(s_staleTiles.rects[i]);
+        }
+        s_staleTiles.count = 0;
+        s_backSynced = true;
+    }
     static std::atomic<u32> s_topSerial{0}, s_generation{0};
     static u32 Generation(void) { return s_generation.load(); }
     static u32 s_uploads = 0, s_contentBusy = 0;
@@ -422,13 +459,7 @@ namespace UI
         { s_contentLock.Unlock(); return false; }
         if (dirty)
         {
-            // Never modify the atlas being sampled by the hook. After a swap,
-            // seed the back atlas once so unchanged slots survive the update.
-            if (!s_backSynced)
-            {
-                std::memcpy((void *)(s_scratch + s_back), (const void *)(s_scratch + s_front), AtlasBytes);
-                s_backSynced = true;
-            }
+            SyncBack();
             TileQuadRegion(source, region, (u8 *)(s_scratch + s_back), TexW, TexH);
             ClearQuadBorder(region, (u8 *)(s_scratch + s_back), TexW, TexH);
             // The twelve legacy column phases, reserved outside all layer
@@ -443,7 +474,10 @@ namespace UI
             }
             const Surface bands{ bandPixels, 4, 12 * 4, PixelFormat::RGBA8, 12, ScreenH };
             TileQuadRegion(bands, Rect{ 1012, 0, 12, ScreenH }, (u8 *)(s_scratch + s_back), TexW, TexH);
-            svcFlushProcessDataCache(CUR_PROCESS_HANDLE, s_scratch + s_back, AtlasBytes);
+            FlushRect(padded);
+            const Rect bandRect{1012, 0, 12, ScreenH};
+            FlushRect(bandRect);
+            s_written.Add(padded); s_written.Add(bandRect);
             s_pendingDirty = true;
             s_uploads++;
         }
@@ -482,6 +516,43 @@ namespace UI
         return UpdateGpuQuad(slot, pixels, s_regions.regions[slot], area, dirty);
     }
 
+    static bool PresentLayerRects(u32 slot, const Surface &pixels, const Rect &area, const Rect *rects, unsigned count)
+    {
+        if (!HiResReady() || slot >= QuadAllocator::Slots || pixels.origin == nullptr
+            || pixels.format != PixelFormat::RGBA8 || rects == nullptr || count == 0) return false;
+        for (unsigned i = 0; i < count; ++i)
+            if (rects[i].Empty() || rects[i].x < 0 || rects[i].y < 0
+                || rects[i].Right() > pixels.width || rects[i].Bottom() > pixels.height) return false;
+        if (s_contentLock.TryLock()) return false;
+        const Rect region = s_regions.regions[slot];
+        const Quad &q = s_pending[slot];
+        if (!q.visible || q.region.x != region.x || q.region.y != region.y
+            || q.region.w != pixels.width || q.region.h != pixels.height
+            || q.destination.x != area.x || q.destination.y != area.y
+            || q.destination.w != area.w || q.destination.h != area.h)
+        { s_contentLock.Unlock(); return false; }
+        SyncBack();
+        // One lock covers the whole publication: the hook cannot snapshot a
+        // cursor with only some of its old/new edges updated.
+        for (unsigned i = 0; i < count; ++i)
+        {
+            const Rect &texels = rects[i];
+            Surface sub = pixels;
+            sub.origin += texels.y * pixels.stepY + texels.x * pixels.stepX;
+            sub.width = texels.w; sub.height = texels.h;
+            const Rect target{region.x + texels.x, region.y + texels.y, texels.w, texels.h};
+            TileQuadRegion(sub, target, (u8 *)(s_scratch + s_back), TexW, TexH);
+            FlushRect(target);
+            s_written.Add(target);
+        }
+        s_pending[slot].serial = s_topSerial.load();
+        s_pending[slot].bands = s_bandModes[slot];
+        s_pendingDirty = true;
+        s_uploads++;
+        s_contentLock.Unlock();
+        return true;
+    }
+
     static void LayerBands(u32 slot, const Surface &screen, const Rect &area)
     {
         if (slot < QuadAllocator::Slots)
@@ -507,6 +578,10 @@ namespace UI
                 std::swap(s_front, s_back);
                 s_pendingDirty = false;
                 s_backSynced = false;
+                s_staleTiles = s_written;
+                if (s_writtenWholeAtlas) s_staleTiles.count = 0; // force safe memcpy after debug writes
+                s_writtenWholeAtlas = false;
+                s_written.count = 0;
             }
             s_activeTest = s_test.load();
             std::memcpy(s_active, s_pending, sizeof(s_active));
@@ -1149,7 +1224,7 @@ namespace UI
         s_inTarget = s_dtHooked;
         s_on = s_hooked && s_dtHooked && Prepare();
         if (s_on.load()) s_why = "backend ready; awaiting published quads";
-        Layer::s_hiRes = HiResBackend{ HiResReady, SetupLayer, PresentLayer, HideGpuQuad, Generation, LayerBands, LayerValid };
+        Layer::s_hiRes = HiResBackend{ HiResReady, SetupLayer, PresentLayer, HideGpuQuad, Generation, LayerBands, LayerValid, PresentLayerRects };
         return Utils::Format("gpuquad: ProcessCommandList hook at %08lX -> %d, following %lu registers; DisplayTransfer hook at %08lX -> %d",
                              CurrentGame()->offsets.gxProcessList.address, (int)result, tracked, displayTransfer, (int)dtResult);
     }
@@ -1228,6 +1303,8 @@ namespace UI
                 svcFlushProcessDataCache(CUR_PROCESS_HANDLE, s_scratch + s_back, AtlasBytes);
                 s_pendingDirty = true;
                 s_backSynced = true;
+                s_written.count = s_staleTiles.count = 0;
+                s_writtenWholeAtlas = true; // includes test + normal writes before the next snapshot
                 s_test = true;
                 s_on = true;
             }

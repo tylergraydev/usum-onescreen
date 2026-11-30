@@ -176,17 +176,26 @@ members because these views do not expose persistent Pokemon IDs.
 
 Motion state uses fixed storage and no clock or allocation. A changed view gets
 one full redraw. At 1x, animation reconstructs only the previous/current cursor
-union and each active HP bar through bounded layer sub-surfaces; a busy view lock
+footprint and each active HP bar through bounded layer sub-surfaces; a busy view lock
 accumulates damage until drawn, including the exact final frame. Other cells and
 static sections are culled, and X-menu sun rings evaluate only clipped pixels.
 Idle frames do no redraw work. The usual layer presentation is unchanged.
-Hi-res X-menu, Party and Bag layers **snap**: their backend's `area` places the
-quad, while a dirty publication tiles the whole texture region and flushes the
-atlas (possibly copying the atlas after a swap). It cannot upload a dirty rect
-through the current interface. Repeating that work for 8/24 frames is avoided;
-motion remains available on the 1x fallback without another image buffer.
-Opening slide/fade is omitted: this layer path would require extra full redraws
-or a presentation change. Battle and summary rendering remain instantaneous.
+Hi-res X-menu, Party and Bag layers animate when the backend supports partial
+publication (otherwise they snap). Damage expands by one screen pixel for AA
+and filtering, then to even offsets from the layer origin, preserving the 2.5x
+sampling phase. Only that staging sub-surface is cleared and reconstructed;
+rounded-corner and map-window alpha masks are reapplied inside the damage.
+Party redraws only the old and new hollow frame borders, keeping HP bars
+separate. A fixed list preserves those separate texel rectangles through one
+atomic atlas publication, rather than uploading their bounding union.
+Fractional geometry evaluates in full-layer device coordinates, preserving
+full-render pixels even in restricted canvases; rounded shapes evaluate only
+the clipped device pixels. The atlas uploader tiles only changed texels and
+flushes touched tile-row runs.
+After a front/back swap it copies only the previous cycle's stale tiles before
+writing again; full publications also record their gutters and band columns.
+Upload contention retains damage for retry; a missing slot promotes the next
+publication to a full upload from the persistent stage.
 
 `ui_motion = off` restores the original pixels and drawing order. Host checks
 in `tests/check_motion.py` expand the Makefile source lists into direct MSVC

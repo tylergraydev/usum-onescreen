@@ -83,6 +83,7 @@ namespace UI
         Hide();
         m_hiRes = m_preferHiRes = false;
         m_begun = false;
+        m_dirtyCount = 0;
         m_ready = false;
         if (area.Empty() || area.w > MaxW || area.x < 0 || area.y < 0 || area.Right() > like.width
             || area.Bottom() > like.height || size < BytesFor(like, area))
@@ -188,6 +189,7 @@ namespace UI
             for (s32 y = 0; y < m_surface.height; y++)
                 std::memset(m_surface.origin + y * m_surface.stepY, 0, (size_t)m_surface.width * 4);
             m_dirty = true;
+            m_dirtyCount = 0;
             return canvas;
         }
         // Black is all-zero bytes in every format but RGBA8 (alpha byte 0xFF).
@@ -200,8 +202,47 @@ namespace UI
 
     Canvas Layer::Begin(const Rect &dirty)
     {
-        // Do not silently turn a partial animation into a full hi-res upload.
-        const Rect r = Intersect(dirty, m_hiRes ? Rect{} : m_area);
+        Rect r = Intersect(dirty, m_area);
+        if (m_hiRes && !r.Empty() && CanAnimate())
+        {
+            // One screen pixel of AA/filter padding; even offsets preserve the
+            // global 2.5x sampling phase despite Canvas's integer origin.
+            const s32 x = std::max<s32>(0, r.x - m_area.x - 1) & ~1;
+            const s32 y = std::max<s32>(0, r.y - m_area.y - 1) & ~1;
+            const s32 right = std::min(m_area.w, (r.Right() - m_area.x + 2) & ~1);
+            const s32 bottom = std::min(m_area.h, (r.Bottom() - m_area.y + 2) & ~1);
+            r = Rect{m_area.x + x, m_area.y + y, right - x, bottom - y};
+            const Rect t{(s32)(x * HiResScale), (s32)(y * HiResScale),
+                (s32)std::lround(right * HiResScale) - (s32)(x * HiResScale),
+                (s32)std::lround(bottom * HiResScale) - (s32)(y * HiResScale)};
+            // Keep separated cursor edges and HP bars separated for upload.
+            // Coalesce only when the bounding union adds no unpainted area.
+            Rect pending = t;
+            for (unsigned i = 0; i < m_dirtyCount;)
+            {
+                const Rect &a = m_dirtyTexels[i];
+                const s32 left = std::min(a.x, pending.x), top = std::min(a.y, pending.y);
+                const Rect joined{left, top, std::max(a.Right(), pending.Right()) - left,
+                    std::max(a.Bottom(), pending.Bottom()) - top};
+                if (joined.w * joined.h <= a.w * a.h + pending.w * pending.h)
+                {
+                    pending = joined;
+                    m_dirtyTexels[i] = m_dirtyTexels[--m_dirtyCount];
+                    i = 0;
+                }
+                else ++i;
+            }
+            if (m_dirtyCount < MaxDirty) m_dirtyTexels[m_dirtyCount++] = pending;
+            else m_dirty = true; // bounded storage; persistent stage permits a full retry
+            Surface pixels = m_surface;
+            pixels.origin += t.x * pixels.stepX + t.y * pixels.stepY;
+            pixels.width = t.w; pixels.height = t.h;
+            for (s32 row = 0; row < t.h; ++row)
+                std::memset(pixels.origin + row * pixels.stepY, 0, (size_t)t.w * 4);
+            m_begun = true;
+            return Canvas(pixels, r.x, r.y, HiResScale, t.x, t.y);
+        }
+        if (m_hiRes) r = Rect{};
         Surface pixels = m_surface;
         if (!r.Empty())
             pixels.origin += (r.x - m_area.x) * pixels.stepX + (r.y - m_area.y) * pixels.stepY;
@@ -231,40 +272,53 @@ namespace UI
         if (m_hiRes)
         {
             if (!m_begun) return false;
-            if (m_dirty && m_radius > 0)
-            {
-                // Clip even callers which fill a square background to the layer's silhouette.
-                const float rad = m_radius * HiResScale;
-                const s32 corner = (s32)std::ceil(rad + .5f);
-                for (s32 cy = 0; cy < corner; cy++)
-                    for (s32 cx = 0; cx < corner; cx++)
+            const auto clipAlpha = [&](const Rect &dirty) {
+                if (!dirty.Empty() && m_radius > 0)
+                {
+                    // Clip even callers which fill a square background to the layer's silhouette.
+                    const float rad = m_radius * HiResScale;
+                    const s32 corner = (s32)std::ceil(rad + .5f);
                     for (int quadrant = 0; quadrant < 4; quadrant++)
                     {
-                        const s32 x = quadrant & 1 ? m_surface.width - 1 - cx : cx;
-                        const s32 y = quadrant & 2 ? m_surface.height - 1 - cy : cy;
-                        const float dx = std::max(0.f, std::max(rad - x - .5f, x + .5f - (m_surface.width - rad)));
-                        const float dy = std::max(0.f, std::max(rad - y - .5f, y + .5f - (m_surface.height - rad)));
-                        const float coverage = std::min(1.f, std::max(0.f, rad - std::sqrt(dx * dx + dy * dy) + .5f));
-                        u8 &alpha = m_surface.origin[y * m_surface.stepY + x * 4];
-                        alpha = std::min(alpha, (u8)(coverage * 255.f + .5f));
+                        const Rect square{quadrant & 1 ? m_surface.width - corner : 0,
+                            quadrant & 2 ? m_surface.height - corner : 0, corner, corner};
+                        const Rect clipped = Intersect(square, dirty);
+                        for (s32 y = clipped.y; y < clipped.Bottom(); y++)
+                            for (s32 x = clipped.x; x < clipped.Right(); x++)
+                            {
+                                const float dx = std::max(0.f, std::max(rad - x - .5f, x + .5f - (m_surface.width - rad)));
+                                const float dy = std::max(0.f, std::max(rad - y - .5f, y + .5f - (m_surface.height - rad)));
+                                const float coverage = std::min(1.f, std::max(0.f, rad - std::sqrt(dx * dx + dy * dy) + .5f));
+                                u8 &alpha = m_surface.origin[y * m_surface.stepY + x * 4];
+                                alpha = std::min(alpha, (u8)(coverage * 255.f + .5f));
+                            }
                     }
-            }
-            if (m_dirty && !skip.Empty())
-            {
-                // The game map is copied to the framebuffer later by its OSD
-                // callback. Keep this window transparent in the earlier target draw.
-                const Rect r = Intersect(skip, m_area);
-                const s32 x0 = (s32)std::floor((r.x - m_area.x) * HiResScale);
-                const s32 x1 = (s32)std::ceil((r.Right() - m_area.x) * HiResScale);
-                const s32 y0 = (s32)std::floor((r.y - m_area.y) * HiResScale);
-                const s32 y1 = (s32)std::ceil((r.Bottom() - m_area.y) * HiResScale);
-                if (!r.Empty())
-                    for (s32 y = y0; y < y1; y++)
-                        for (s32 x = x0; x < x1; x++)
-                            m_surface.origin[y * m_surface.stepY + x * 4] = 0;
-            }
+                }
+                if (!dirty.Empty() && !skip.Empty())
+                {
+                    // The game map is copied to the framebuffer later by its OSD
+                    // callback. Keep this window transparent in the earlier target draw.
+                    const Rect r = Intersect(skip, m_area);
+                    const s32 x0 = (s32)std::floor((r.x - m_area.x) * HiResScale);
+                    const s32 x1 = (s32)std::ceil((r.Right() - m_area.x) * HiResScale);
+                    const s32 y0 = (s32)std::floor((r.y - m_area.y) * HiResScale);
+                    const s32 y1 = (s32)std::ceil((r.Bottom() - m_area.y) * HiResScale);
+                    if (!r.Empty())
+                        for (s32 y = std::max(y0, dirty.y); y < std::min(y1, dirty.Bottom()); y++)
+                            for (s32 x = std::max(x0, dirty.x); x < std::min(x1, dirty.Right()); x++)
+                                m_surface.origin[y * m_surface.stepY + x * 4] = 0;
+                }
+            };
+            if (m_dirty) clipAlpha(Rect{0, 0, m_surface.width, m_surface.height});
+            else for (unsigned i = 0; i < m_dirtyCount; ++i) clipAlpha(m_dirtyTexels[i]);
             if (s_hiRes.bands != nullptr) s_hiRes.bands(m_slot, screen, m_area);
-            if (s_hiRes.present(m_slot, m_surface, m_area, m_dirty)) m_dirty = false;
+            if (!m_dirty && m_dirtyCount != 0 && s_hiRes.presentRects != nullptr)
+            {
+                if (s_hiRes.presentRects(m_slot, m_surface, m_area, m_dirtyTexels, m_dirtyCount)) m_dirtyCount = 0;
+                else m_dirty = true; // retry from persistent stage, including a lost/replaced slot
+            }
+            else if (s_hiRes.present(m_slot, m_surface, m_area, m_dirty))
+            { m_dirty = false; m_dirtyCount = 0; }
             return false;
         }
         if (s_gpuPresent != nullptr && s_gpuPresent(*this, screen, skip))
