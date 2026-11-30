@@ -111,9 +111,13 @@ namespace OneScreen
             { "BattleVideoPlayer", SceneMode::Panel },
             // Omega Ruby
             { "DllTitle",      SceneMode::Off },
-            { "DllField",      SceneMode::Off },      // Overworld; PokeNav Plus on bottom
+            { "DllSangoIntro", SceneMode::Off },      // Birch's intro; bottom screen is black
+            { "DllField",     SceneMode::Off },      // Overworld; PokeNav Plus on bottom
             { "DllField.xmenu", SceneMode::Panel },   // X menu open over the overworld
             { "DllStrInput",   SceneMode::Full },     // Name keyboard needs touch
+            { "DllPokeList",   SceneMode::Full },     // Party; the top screen is blank
+            { "DllBag",        SceneMode::Panel },
+            { "DllStatus",     SceneMode::Panel },    // Pokémon summary
             { "default",       SceneMode::Panel },
         };
     };

@@ -64,6 +64,10 @@ static void TestDefaultsMatchOldBehaviour(void)
     CHECK(ModeForScene(s, "main:006488C8", false) == SceneMode::Panel);
     CHECK(ModeForScene(s, "Zukan", false) == SceneMode::Panel);
     CHECK(ModeForScene(s, "Battle", true) == SceneMode::Panel);
+    CHECK(ModeForScene(s, "DllSangoIntro", false) == SceneMode::Off);
+    CHECK(ModeForScene(s, "DllPokeList", false) == SceneMode::Full);
+    CHECK(ModeForScene(s, "DllBag", true) == SceneMode::Panel);
+    CHECK(ModeForScene(s, "DllStatus", false) == SceneMode::Panel);
     CHECK(ModeForScene(s, "SomethingNew", false) == SceneMode::Panel);
     CHECK(ModeForScene(s, "main:00123456", true) == SceneMode::Panel);
 
