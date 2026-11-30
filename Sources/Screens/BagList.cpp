@@ -9,6 +9,7 @@
 #include "UI/Text.hpp"
 #include "UI/Theme.hpp"
 #include "UI/Motion.hpp"
+#include "UI/GameAssets.hpp"
 
 namespace OneScreen
 {
@@ -995,6 +996,8 @@ namespace OneScreen
     // the last result) and the item's description under it.
     static void DrawInfo(UI::Canvas &canvas, const BagView &view)
     {
+        if (UI::Intersect(Window, canvas.GetClip()).Empty()
+            && UI::Intersect(PocketTab, canvas.GetClip()).Empty()) return;
         T::DrawWindow(canvas, Window);
         const UI::Rect inner = UI::Inset(Window, T::WindowPad, 4, T::WindowPad, 4);
         T::TextStyle head;
@@ -1063,25 +1066,34 @@ namespace OneScreen
             if (i >= (int)view.items.size())
                 break;
             const UI::Rect r = { ListX, MidY + row * T::RowPitch, ListW, T::RowHeight };
-            T::DrawRowBackground(canvas, r, T::RowKind::List);
-            T::TextStyle name;
-            name.color = listing || i == view.cursor ? T::ListText : DimText;
-            T::TextStyle count = name;
-            count.align = UI::Align::Right;
-            const UI::Rect text = UI::Inset(r, T::RowTextInset, 2, 12, 4);
-            s32 right = text.Right();
-            if (view.items[i].isNew)
+            if (!UI::Intersect(UI::Inset(r, -1), canvas.GetClip()).Empty())
             {
-                canvas.FillRoundRect(UI::Rect{ right - 8, r.y + (r.h - 2) / 2 - 4, 8, 8 }, 4, NewBadge);
-                right -= 14;
+                T::DrawRowBackground(canvas, r, T::RowKind::List);
+                T::TextStyle name;
+                name.color = listing || i == view.cursor ? T::ListText : DimText;
+                T::TextStyle count = name;
+                count.align = UI::Align::Right;
+                const UI::Rect text = UI::Inset(r, T::RowTextInset, 2, 12, 4);
+                s32 right = text.Right();
+                if (view.items[i].isNew)
+                {
+                    canvas.FillRoundRect(UI::Rect{ right - 8, r.y + (r.h - 2) / 2 - 4, 8, 8 }, 4, NewBadge);
+                    right -= 14;
+                }
+                const std::string countText = Count(view.items[i]);
+                T::DrawText(canvas, countText, UI::Rect{ text.x, text.y, right - text.x, text.h }, count);
+                right -= T::MeasureText(countText, T::TextSize::Body) + 8;
+                T::DrawText(canvas, ItemLabel(view, i), UI::Rect{ text.x, text.y, right - text.x, text.h }, name);
             }
-            const std::string countText = Count(view.items[i]);
-            T::DrawText(canvas, countText, UI::Rect{ text.x, text.y, right - text.x, text.h }, count);
-            right -= T::MeasureText(countText, T::TextSize::Body) + 8;
-            T::DrawText(canvas, ItemLabel(view, i), UI::Rect{ text.x, text.y, right - text.x, text.h }, name);
             if (i == view.cursor && listing)
             {
                 const UI::Rect cursor = UI::Motion::Cursor(UI::Motion::Screen::Bag, r, view.tab);
+                const UI::GameAssets *assets = UI::GetGameAssets();
+                const UI::Image *icon = assets != nullptr ? assets->Icon(UI::GameIcon::Cursor) : nullptr;
+                const int tip = cursor.x + 14, cy = cursor.y + (cursor.h - 2) / 2;
+                UI::Motion::CursorBounds(UI::Motion::Screen::Bag,
+                    icon ? UI::Rect{ tip - icon->h + 1, cy - icon->w / 2, icon->h, icon->w }
+                         : UI::Rect{ tip - T::CursorW, cy - 8, T::CursorW + 4, 18 });
                 T::DrawCursor(canvas, cursor.x + 14, cursor.y + (cursor.h - 2) / 2);
             }
         }
@@ -1100,6 +1112,7 @@ namespace OneScreen
         {
             const BagMon &mon = view.party[i];
             const UI::Rect r = { PartyX, MidY + i * PlatePitch, PartyW, PlateH };
+            if (UI::Intersect(UI::Inset(r, -2), canvas.GetClip()).Empty()) continue;
             canvas.FillRoundRect(r, 6, PlateLine);
             const UI::Rect in = UI::Inset(r, 1);
             for (int y = 0; y < in.h; y++)
@@ -1126,7 +1139,7 @@ namespace OneScreen
                 for (unsigned char c : mon.name) identity = (identity ^ c) * 16777619u;
                 identity = (identity ^ (unsigned)mon.level) * 16777619u;
                 const int hp = UI::Motion::Gauge(UI::Motion::Screen::Bag, (unsigned)i,
-                                                  mon.hp < 0 ? 0 : mon.hp, mon.maxHp < 0 ? 0 : mon.maxHp, identity);
+                                                  mon.hp < 0 ? 0 : mon.hp, mon.maxHp < 0 ? 0 : mon.maxHp, identity, bar);
                 T::DrawHpBar(canvas, bar, (u32)hp, (u32)(mon.maxHp < 0 ? 0 : mon.maxHp));
                 // The name first; the level after it when it fits.
                 const UI::Rect text = { r.x + 12, r.y + 1, bar.x - 6 - (r.x + 12), r.h - 2 };
@@ -1155,6 +1168,7 @@ namespace OneScreen
         for (int i = 0; i < n; i++)
         {
             const UI::Rect r = { MenuX, MenuBottom - (n - i) * T::RowPitch + 2, MenuW, T::OptionHeight };
+            if (UI::Intersect(UI::Inset(r, -2), canvas.GetClip()).Empty()) continue;
             T::DrawRowBackground(canvas, r, T::RowKind::Option);
             T::TextStyle style;
             style.color = BagEntryEnabled(view.commands, i) ? T::OptionText : DimText;
@@ -1169,6 +1183,7 @@ namespace OneScreen
     // and R on either side.
     static void DrawPockets(UI::Canvas &canvas, const BagView &view)
     {
+        if (canvas.GetClip().Bottom() <= FootY - 2) return;
         const int shown = view.wantTab >= 0 ? view.wantTab : view.tab;
         const int y = FootY + (BagArea.Bottom() - FootY - IconSlot) / 2;
         T::DrawButtonPrompt(canvas, IconsX - T::PromptWidth(T::Button::L, "") - 4, y + 2, T::Button::L, "");
@@ -1197,6 +1212,7 @@ namespace OneScreen
 
     static void DrawPrompts(UI::Canvas &canvas, const BagView &view)
     {
+        if (canvas.GetClip().Bottom() <= FootY - 2) return;
         const int y = FootY + (BagArea.Bottom() - FootY - T::PromptHeight) / 2;
         int x = Margin;
         auto prompt = [&](T::Button button, const char *label) { x += T::DrawButtonPrompt(canvas, x, y, button, label) + 6; };

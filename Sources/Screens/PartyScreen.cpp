@@ -198,15 +198,15 @@ namespace OneScreen
                 return false;
             redraw = true;
         }
-        UI::Motion::Begin(UI::Motion::Screen::Party, fresh);
-        redraw = redraw || UI::Motion::Active(UI::Motion::Screen::Party);
-        if (redraw && s_viewLock.TryLock() == 0)
+        UI::Motion::Begin(UI::Motion::Screen::Party, fresh, s_layer.CanAnimate());
+        if ((redraw || UI::Motion::Active(UI::Motion::Screen::Party)) && s_viewLock.TryLock() == 0)
         {
-            UI::Canvas canvas = s_layer.Begin();
-            if (s_drawIsSummary)
-                DrawSummary(canvas, s_drawSummary);
-            else
-                DrawParty(canvas, s_drawParty);
+            UI::Motion::Render(UI::Motion::Screen::Party, s_layer, redraw, [&](UI::Canvas &canvas) {
+                if (s_drawIsSummary)
+                    DrawSummary(canvas, s_drawSummary);
+                else
+                    DrawParty(canvas, s_drawParty);
+            });
             UI::Motion::End();
             s_drawnVersion = s_viewVersion;
             s_viewLock.Unlock();

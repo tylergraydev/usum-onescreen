@@ -174,12 +174,17 @@ Opening or borrowing a fresh layer snaps to the first target. Replaced members
 and maximum-HP changes snap; view identity hashes cannot distinguish identical
 members because these views do not expose persistent Pokemon IDs.
 
-Motion state uses fixed storage and no clock or allocation. The existing layer
-is redrawn only for a changed view or active motion, including the final target
-frame; a busy view lock keeps that redraw pending. Once settled, the original
-cached-layer presentation resumes. There are no extra GPU passes or drawing
-commands per rendered frame. Existing full-screen renderers still create their
-usual temporary strings/vectors on redraw, so animation repeats those costs.
+Motion state uses fixed storage and no clock or allocation. A changed view gets
+one full redraw. At 1x, animation reconstructs only the previous/current cursor
+union and each active HP bar through bounded layer sub-surfaces; a busy view lock
+accumulates damage until drawn, including the exact final frame. Other cells and
+static sections are culled, and X-menu sun rings evaluate only clipped pixels.
+Idle frames do no redraw work. The usual layer presentation is unchanged.
+Hi-res X-menu, Party and Bag layers **snap**: their backend's `area` places the
+quad, while a dirty publication tiles the whole texture region and flushes the
+atlas (possibly copying the atlas after a swap). It cannot upload a dirty rect
+through the current interface. Repeating that work for 8/24 frames is avoided;
+motion remains available on the 1x fallback without another image buffer.
 Opening slide/fade is omitted: this layer path would require extra full redraws
 or a presentation change. Battle and summary rendering remain instantaneous.
 

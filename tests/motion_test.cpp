@@ -1,5 +1,6 @@
 #include <cassert>
 #include <cstdio>
+#include <vector>
 #include "UI/Motion.hpp"
 
 using namespace OneScreen;
@@ -73,6 +74,61 @@ int main()
     assert(!M::Active(screen));
     M::End();
     assert(M::Cursor(screen, a).x == a.x); // standalone/battle stays static
+    // Damage survives skipped view locks, includes old and final cursor
+    // footprints, and keeps gauge bars separate from the cursor union.
+    settings.uiMotion = true; SetSettings(settings);
+    const UI::Rect footprint{8, 18, 18, 17}, bar{200, 40, 48, 9};
+    M::Begin(screen, true);
+    M::Cursor(screen, a); M::CursorBounds(screen, footprint);
+    M::Gauge(screen, 0, 100, 100, 7, bar);
+    M::End(); M::Begin(screen);
+    M::Cursor(screen, b); M::CursorBounds(screen, footprint);
+    M::Gauge(screen, 0, 0, 100, 7, bar); M::End();
+    for (unsigned i = 0; i < M::GaugeFrames; ++i)
+    { M::Begin(screen); M::End(false); }
+    M::Begin(screen);
+    const UI::Rect damage = M::Damage(screen, 0);
+    assert(damage.x == footprint.x && damage.y == footprint.y);
+    assert(damage.Right() == footprint.Right() + b.x - a.x);
+    assert(damage.Bottom() == footprint.Bottom() + b.y - a.y);
+    assert(M::Damage(screen, 1).x == bar.x && M::Damage(screen, 1).w == bar.w);
+    assert(M::Damage(screen, 1).y == bar.y && M::Damage(screen, 1).h == bar.h);
+    M::End(); M::Begin(screen);
+    assert(!M::Active(screen) && M::Damage(screen, 0).Empty()); M::End();
+    // A full mode change that omits animated elements must cancel them.
+    M::Begin(screen);
+    M::Cursor(screen, a); M::CursorBounds(screen, footprint);
+    M::Gauge(screen, 0, 100, 100, 7, bar); M::End();
+    M::Begin(screen);
+    M::FullBegin(screen); M::FullEnd(screen); M::End();
+    M::Begin(screen); assert(!M::Active(screen)); M::End();
+    // No partial canvas can widen its writes, including a rotated surface.
+    for (int direction : {-1, 1})
+    {
+        std::vector<UI::u8> pixels(20 * 16 * 4, 0xCD);
+        UI::Surface surface{pixels.data() + (direction < 0 ? 15 * 4 : 0), 16 * 4, direction * 4,
+                            UI::PixelFormat::RGBA8, 20, 16};
+        UI::Layer layer;
+        assert(layer.Setup(surface, UI::Rect{2, 3, 12, 10}, 0, pixels.data(), pixels.size()));
+        const auto before = pixels;
+        const UI::Rect dirty{5, 6, 3, 2};
+        UI::Canvas canvas = layer.Begin(dirty);
+        canvas.SetClip(UI::Rect{0, 0, 400, 240}); canvas.ResetClip();
+        canvas.FillRect(UI::Rect{0, 0, 400, 240}, UI::Rgb(1, 2, 3));
+        UI::Canvas whole(layer.Pixels(), 2, 3);
+        for (int y = 3; y < 13; ++y)
+            for (int x = 2; x < 14; ++x)
+            {
+                const auto &s = layer.Pixels();
+                const size_t at = (size_t)(s.origin + (x - 2) * s.stepX + (y - 3) * s.stepY - pixels.data());
+                if (x >= 5 && x < 8 && y >= 6 && y < 8)
+                {
+                    UI::Color c{}; assert(whole.GetPixel(x, y, c));
+                    assert(c.r == 1 && c.g == 2 && c.b == 3);
+                }
+                else for (unsigned k = 0; k < 4; ++k) assert(pixels[at + k] == before[at + k]);
+            }
+    }
     std::vector<std::string> warnings;
     assert(ParseSettings("[display]\nui_motion = off\n", warnings).uiMotion == false);
     assert(warnings.empty());

@@ -531,13 +531,12 @@ namespace OneScreen
                 return false;
             redraw = true;
         }
-        UI::Motion::Begin(UI::Motion::Screen::Bag, fresh);
-        redraw = redraw || UI::Motion::Active(UI::Motion::Screen::Bag);
-        if (redraw && s_viewLock.TryLock() == 0)
+        UI::Motion::Begin(UI::Motion::Screen::Bag, fresh, s_layer.CanAnimate());
+        if ((redraw || UI::Motion::Active(UI::Motion::Screen::Bag)) && s_viewLock.TryLock() == 0)
         {
             __sync_synchronize();
-            UI::Canvas canvas = s_layer.Begin();
-            DrawBag(canvas, s_view);
+            UI::Motion::Render(UI::Motion::Screen::Bag, s_layer, redraw,
+                               [&](UI::Canvas &canvas) { DrawBag(canvas, s_view); });
             UI::Motion::End();
             __sync_synchronize();
             s_drawnVersion = s_viewVersion;

@@ -640,6 +640,7 @@ namespace OneScreen
     static void DrawCard(UI::Canvas &canvas, const PartyMonView &mon, const UI::Rect &r, bool selected, bool source, unsigned slot,
                          const UI::Rect &cursor, bool deferHighlight)
     {
+        if (UI::Intersect(UI::Inset(r, -3), canvas.GetClip()).Empty()) return;
         Theme::DrawRowBackground(canvas, r, Theme::RowKind::List);
         if (source)
             canvas.StrokeRoundRect(UI::Inset(r, -2), Theme::RowRadius + 2, SwapColor, 3);
@@ -693,9 +694,10 @@ namespace OneScreen
         for (unsigned char c : mon.name) identity = (identity ^ c) * 16777619u;
         for (unsigned char c : mon.species) identity = (identity ^ c) * 16777619u;
         identity = (identity ^ mon.gender) * 16777619u;
-        const int hpValue = UI::Motion::Gauge(UI::Motion::Screen::Party, slot, mon.hp, mon.maxHp, identity);
-        Theme::DrawHpBar(canvas, UI::Rect{ x2, y2 + (smallLine - Theme::GaugeHeight - 3) / 2, inner.Right() - x2,
-                                           Theme::GaugeHeight + 3 }, hpValue, mon.maxHp);
+        const UI::Rect bar{ x2, y2 + (smallLine - Theme::GaugeHeight - 3) / 2, inner.Right() - x2,
+                            Theme::GaugeHeight + 3 };
+        const int hpValue = UI::Motion::Gauge(UI::Motion::Screen::Party, slot, mon.hp, mon.maxHp, identity, bar);
+        Theme::DrawHpBar(canvas, bar, hpValue, mon.maxHp);
 
         // Line 3: held item, HP numbers.
         const int y3 = y2 + smallLine;
@@ -711,6 +713,7 @@ namespace OneScreen
     // lines ('\n' between).
     static void DrawQuestion(UI::Canvas &canvas, const UI::Rect &r, const std::string &text)
     {
+        if (UI::Intersect(r, canvas.GetClip()).Empty()) return;
         Theme::DrawWindow(canvas, r);
         const size_t nl = text.find('\n');
         // The game's text is narrower than the system font: a line that
@@ -774,6 +777,7 @@ namespace OneScreen
     static void DrawPrompts(UI::Canvas &canvas, const std::vector<std::pair<Theme::Button, std::string>> &prompts)
     {
         const UI::Rect f = FooterRect();
+        if (UI::Intersect(f, canvas.GetClip()).Empty()) return;
         int x = f.x;
         for (const auto &p : prompts)
             x += Theme::DrawButtonPrompt(canvas, x, f.y, p.first, p.second) + 4;
@@ -784,6 +788,7 @@ namespace OneScreen
     {
         const UI::Rect f = FooterRect();
         const UI::Rect r = { f.x, f.Bottom() - 26, f.w, 26 };
+        if (UI::Intersect(r, canvas.GetClip()).Empty()) return;
         Theme::DrawWindow(canvas, r);
         Theme::DrawText(canvas, text, UI::Inset(r, Theme::WindowPad + 2, 0, Theme::WindowPad, 0),
                         Style(Theme::TextSize::Small, Theme::WindowText));
@@ -800,6 +805,7 @@ namespace OneScreen
                                && view.busy.empty() && view.page != PartyPage::Ask;
         const UI::Rect target = selection ? PartyCardRect(view.cursor) : UI::Rect{};
         const UI::Rect cursor = selection ? UI::Motion::Cursor(UI::Motion::Screen::Party, target) : target;
+        UI::Motion::CursorBounds(UI::Motion::Screen::Party, selection ? UI::Inset(cursor, -3) : UI::Rect{});
         const bool deferHighlight = selection && (cursor.x != target.x || cursor.y != target.y);
         for (int i = 0; i < (int)view.mons.size() && i < 6; i++)
             DrawCard(canvas, view.mons[i], PartyCardRect(i), i == view.cursor && view.busy.empty() && view.page != PartyPage::Ask,

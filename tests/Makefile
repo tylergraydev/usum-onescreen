@@ -108,9 +108,9 @@ $(OUT)/party_data_test: party_data_test.cpp ../Sources/PartyData.cpp ../Includes
 UI_SRCS  := $(SETTINGS_SRCS) $(addprefix ../Sources/UI/,Raster.cpp Text.cpp Font.cpp Layer.cpp Icons.cpp Glyphs.cpp Demo.cpp Motion.cpp)
 UI_HDRS  := $(wildcard ../Includes/UI/*.hpp) ../Includes/Settings.hpp
 
-$(OUT)/motion_test: motion_test.cpp ../Sources/UI/Motion.cpp $(SETTINGS_SRCS) $(UI_HDRS)
+$(OUT)/motion_test: motion_test.cpp ../Sources/UI/Motion.cpp ../Sources/UI/Layer.cpp ../Sources/UI/Raster.cpp $(SETTINGS_SRCS) $(UI_HDRS)
 	@mkdir -p $(OUT)
-	$(CXX) $(CXXFLAGS) motion_test.cpp ../Sources/UI/Motion.cpp $(SETTINGS_SRCS) -o $@
+	$(CXX) $(CXXFLAGS) motion_test.cpp ../Sources/UI/Motion.cpp ../Sources/UI/Layer.cpp ../Sources/UI/Raster.cpp $(SETTINGS_SRCS) -o $@
 
 $(OUT)/xmenu_test $(OUT)/party_menu_test $(OUT)/bag_test: motion_render_smoke.hpp
 PREVIEW  := ../analysis/private/ui-demo.png

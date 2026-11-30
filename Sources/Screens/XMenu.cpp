@@ -153,17 +153,16 @@ namespace OneScreen
                 return false;
             redraw = true;
         }
-        UI::Motion::Begin(UI::Motion::Screen::XMenu, fresh);
-        redraw = redraw || UI::Motion::Active(UI::Motion::Screen::XMenu);
-        if (redraw)
+        UI::Motion::Begin(UI::Motion::Screen::XMenu, fresh, s_layer.CanAnimate());
+        if (redraw || UI::Motion::Active(UI::Motion::Screen::XMenu))
         {
             XMenuView view;
             view.cursor = s_viewCursor;
             view.opening = s_viewOpening;
             s_layoutLock.Lock();
             view.enabled = s_enabledMask;
-            UI::Canvas canvas = s_layer.Begin();
-            DrawXMenu(canvas, view);
+            UI::Motion::Render(UI::Motion::Screen::XMenu, s_layer, redraw,
+                               [&](UI::Canvas &canvas) { DrawXMenu(canvas, view); });
             UI::Motion::End();
             s_layoutLock.Unlock();
             s_drawnVersion = version;
