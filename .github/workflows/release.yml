@@ -52,10 +52,18 @@ jobs:
       - name: Build
         run: make
 
+      - name: Package Roboto notices
+        run: |
+          cp tools/sharp-text/LICENSE.txt ROBOTO-LICENSE.txt
+          cp tools/sharp-text/NOTICE.txt ROBOTO-NOTICE.txt
+
       - uses: actions/upload-artifact@v4
         with:
           name: usum-onescreen
-          path: usum-onescreen.3gx
+          path: |
+            usum-onescreen.3gx
+            ROBOTO-LICENSE.txt
+            ROBOTO-NOTICE.txt
           if-no-files-found: error
 
   windows:
@@ -144,9 +152,9 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" usum-onescreen.3gx "usum-onescreen-$TAG-windows.zip" "UsumOneScreen-$TAG.exe" --clobber
+            gh release upload "$TAG" usum-onescreen.3gx "usum-onescreen-$TAG-windows.zip" "UsumOneScreen-$TAG.exe" ROBOTO-LICENSE.txt ROBOTO-NOTICE.txt --clobber
           else
-            gh release create "$TAG" usum-onescreen.3gx "usum-onescreen-$TAG-windows.zip" "UsumOneScreen-$TAG.exe" --draft --verify-tag \
+            gh release create "$TAG" usum-onescreen.3gx "usum-onescreen-$TAG-windows.zip" "UsumOneScreen-$TAG.exe" ROBOTO-LICENSE.txt ROBOTO-NOTICE.txt --draft --verify-tag \
               --title "USUM One Screen $TAG" \
-              --notes "Windows players: run UsumOneScreen-$TAG.exe (downloads Azahar 2126.2 on first run; drag your own decrypted ROM and v1.2 update onto it, or a zip of them). The plugin is embedded. Offline option: unzip usum-onescreen-$TAG-windows.zip and run UsumOneScreen.exe (Azahar included). Supports Pokemon Ultra Sun or Ultra Moon (USA). No game files or keys provided. Manual install: usum-onescreen.3gx. Install and controls: docs/PLAYING.md. Changes: CHANGELOG.md."
+              --notes "Windows players: run UsumOneScreen-$TAG.exe (downloads Azahar 2126.2 on first run; drag your own decrypted ROM and v1.2 update onto it, or a zip of them). The plugin is embedded. Download ROBOTO-LICENSE.txt and ROBOTO-NOTICE.txt alongside the standalone exe or plugin; keep both with any redistribution. Offline option: unzip usum-onescreen-$TAG-windows.zip and run UsumOneScreen.exe (Azahar included). Supports Pokemon Ultra Sun or Ultra Moon (USA). No game files or keys provided. Manual install: usum-onescreen.3gx. Install and controls: docs/PLAYING.md. Changes: CHANGELOG.md."
           fi

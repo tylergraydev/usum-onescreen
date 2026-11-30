@@ -44,9 +44,9 @@ two texts in binary release distributions containing this font data.
 - [Apache's GPLv3 compatibility explanation](https://www.apache.org/licenses/GPL-compatibility.html)
 
 SHA-256: `319cff6e7a31f0f2a41c475dca42890aa5d19fe16017e2290f8c1d4e14f76481`.
-The converter rejects other inputs. The sandbox blocked downloading a font;
-this file was copied from the installed CustomTkinter 5.2.2 package and its
-version, copyright and Apache licence were checked in its TrueType name table.
+The converter rejects other inputs. The vendored file comes from the
+CustomTkinter 5.2.2 distribution; its version, copyright and Apache licence
+were checked in its TrueType name table.
 
 ### Conversion and selection
 
@@ -93,7 +93,8 @@ needed. Sub-1x canvases also retain the original CFNT path.
 
 ### Bounded memory, heap regression and redraw work
 
-Coordinator's emulator measurement (Ultra Sun, 21:9, 5x, X menu + Party):
+An emulator measurement of the initial implementation (Ultra Sun, 21:9,
+5x, X menu + Party) found:
 the original sharp font linked above 2 MiB with the warning "Only 3 MiB are
 left for heap memory". Largest free block fell from **563 KB on main to
 249 KB**, with LOW set. As `docs/MEMORY.md` explains, executable sections
@@ -129,11 +130,11 @@ may cause redecodes; no extra memory is allocated to avoid those evictions.
 This retains the existing single OSD rendering-thread assumption. The
 168,260-byte TTF remains a build input, not linked into the plugin.
 
-### ARM relink and 3GX size
+### ARM compilation and incremental relink
 
-Without WSL or make, native devkitARM compiled `Font.cpp` and `Text.cpp`
-(the latter owns the changed cache instances) to `tests/build/Font-sharp.o`
-and `Text-sharp.o`. Both used the Makefile's flags:
+Native devkitARM compiled `Font.cpp` and `Text.cpp` (which owns the changed
+cache instances) to `tests/build/Font-sharp.o` and `Text-sharp.o`, using the
+Makefile's flags:
 
 ```text
 -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft -Os
@@ -141,46 +142,45 @@ and `Text-sharp.o`. Both used the Makefile's flags:
 -fno-strict-aliasing -Wall -D__3DS__ -fno-rtti -fno-exceptions -std=gnu++17 -I Includes
 ```
 
-All 67 existing `Build/*.o` files were linked in filename order, substituting
-those two new objects, with `arm-none-eabi-g++`, `-T 3gx.ld`, the architecture
-flags above, `-Os -Wl,--gc-sections,--strip-discarded,--strip-debug`, library
-paths `C:/devkitPro/{libctrpf,libctru,portlibs/3ds}/lib`, and `-lctrpf -lctru`.
-The output is `tests/build/usum-onescreen-sharp.elf`. Then:
+The recorded incremental link used all 67 existing `Build/*.o` files in
+filename order, substituting those two objects. It used `arm-none-eabi-g++`,
+`-T 3gx.ld`, the architecture flags above,
+`-Os -Wl,--gc-sections,--strip-discarded,--strip-debug`, the devkitPro
+`libctrpf`, `libctru` and `portlibs/3ds` library directories, and
+`-lctrpf -lctru`. The output was `tests/build/usum-onescreen-sharp.elf`.
+With the devkitPro tools on `PATH`, conversion and section inspection are:
 
-```powershell
-& C:/devkitPro/tools/bin/3gxtool.exe -s tests/build/usum-onescreen-sharp.elf usum-onescreen.plgInfo tests/build/usum-onescreen-sharp.3gx
-& C:/devkitPro/devkitARM/bin/arm-none-eabi-size.exe -A tests/build/usum-onescreen-sharp.elf
+```sh
+3gxtool -s tests/build/usum-onescreen-sharp.elf usum-onescreen.plgInfo tests/build/usum-onescreen-sharp.3gx
+arm-none-eabi-size -A tests/build/usum-onescreen-sharp.elf
 ```
 
-**3GX: 1,487,149 bytes**, versus the existing 1,741,960-byte artifact.
-The ELF section-size total reported by `size -A` is 1,858,816 bytes,
-264,048 below the existing 2,122,864-byte artifact. `.rodata` is 240,852
-and `.bss` 696,028 bytes. The 2 MiB warning did not recur. This is an
-incremental relink using the coordinator's existing objects, not a clean
-full build or emulator heap measurement; loader page rounding and runtime
-fragmentation determine the actual largest free block. Existing `Build/`
-files and root plugin artifacts were not changed.
+The incremental ELF section-size total was 1,858,816 bytes, with `.rodata`
+at 240,852 and `.bss` at 696,028 bytes. The 2 MiB warning did not recur.
+These observations are not a clean-build size comparison: a reduction in
+release 3GX size remains unverified. A clean build is required before
+comparing artifacts. Runtime heap recovery also remains unmeasured; loader
+page rounding and fragmentation determine the actual largest free block.
 
 ### Host verification
 
-No WSL or make was used. From `tests/`, the actual compiler was:
-`C:/Program Files/Unity/Hub/Editor/6000.6.6f1/Editor/Data/PlaybackEngines/WebGLSupport/BuildTools/Emscripten/llvm/clang++.exe`
-(Clang 22, native `x86_64-pc-windows-msvc`, not the Emscripten driver).
-These are the expanded Makefile compile lines; executable suffixes are for Windows:
+The recorded host checks used native Clang 22 targeting
+`x86_64-pc-windows-msvc`. With a native C++17 compiler available as `clang++`,
+the focused checks can be reproduced from `tests/` as follows (create
+`build/` first):
 
-```powershell
-$cxx = 'C:/Program Files/Unity/Hub/Editor/6000.6.6f1/Editor/Data/PlaybackEngines/WebGLSupport/BuildTools/Emscripten/llvm/clang++.exe'
-& $cxx -std=c++17 -Wall -Wextra -Werror -I ../Includes sharp_text_test.cpp ../Sources/UI/Font.cpp ../Sources/UI/Raster.cpp ../Sources/UI/Text.cpp -o build/sharp_text_test.exe
-& $cxx -std=c++17 -Wall -Wextra -Werror -I ../Includes hires_test.cpp ../Sources/UI/Raster.cpp ../Sources/UI/Text.cpp ../Sources/UI/Font.cpp ../Sources/UI/Layer.cpp ../Sources/Settings.cpp ../Sources/SettingsFile.cpp -o build/hires_test.exe
-& $cxx -std=c++17 -Wall -Wextra -Werror -D_CRT_SECURE_NO_WARNINGS -I ../Includes ui_host_test.cpp ../Sources/Settings.cpp ../Sources/SettingsFile.cpp ../Sources/UI/Raster.cpp ../Sources/UI/Text.cpp ../Sources/UI/Font.cpp ../Sources/UI/Layer.cpp ../Sources/UI/Icons.cpp ../Sources/UI/Glyphs.cpp ../Sources/UI/Demo.cpp -o build/ui_host_test.exe
+```sh
+clang++ -std=c++17 -Wall -Wextra -Werror -I ../Includes sharp_text_test.cpp ../Sources/UI/Font.cpp ../Sources/UI/Raster.cpp ../Sources/UI/Text.cpp -o build/sharp_text_test.exe
+clang++ -std=c++17 -Wall -Wextra -Werror -I ../Includes hires_test.cpp ../Sources/UI/Raster.cpp ../Sources/UI/Text.cpp ../Sources/UI/Font.cpp ../Sources/UI/Layer.cpp ../Sources/Settings.cpp ../Sources/SettingsFile.cpp -o build/hires_test.exe
+clang++ -std=c++17 -Wall -Wextra -Werror -D_CRT_SECURE_NO_WARNINGS -I ../Includes ui_host_test.cpp ../Sources/Settings.cpp ../Sources/SettingsFile.cpp ../Sources/UI/Raster.cpp ../Sources/UI/Text.cpp ../Sources/UI/Font.cpp ../Sources/UI/Layer.cpp ../Sources/UI/Icons.cpp ../Sources/UI/Glyphs.cpp ../Sources/UI/Demo.cpp -o build/ui_host_test.exe
 ./build/sharp_text_test.exe
 ./build/hires_test.exe
 ./build/ui_host_test.exe build/sharp-current.png
 ```
 
-All three passed. The Windows-only `_CRT_SECURE_NO_WARNINGS` addition is
-needed for the existing UI test's `fopen`: its first compilation failed on
-Microsoft's deprecation annotation with `-Werror`. No warning flags were removed.
+All three passed in the recorded run. On Windows,
+`_CRT_SECURE_NO_WARNINGS` is needed for the existing UI test's `fopen` to
+compile with Microsoft headers and `-Werror`. All warning flags remain enabled.
 
 For independent 1x regression proof, `git show d7b635a:Sources/UI/Font.cpp`
 was saved under ignored `tests/build/Font-baseline.cpp`; the same UI compile
@@ -212,14 +212,14 @@ normal-mask recovery and same-size source switching after cache initialization.
   satisfy the literal "everywhere" goal. Whitespace remains unchanged.
 - The explicit Small 5x7 pixel font, no-system-font fallback and separate
   game-asset text renderers are unchanged; this patch targets the System/Large
-  CFNT path described in item #22.
-- Claude should perform a clean 3GX build and run the full host suite in WSL.
+  CFNT path described above.
+- A clean 3GX build and the full host suite in WSL remain required.
   In Azahar, inspect both sizes at 2.5x, mixed accents/descenders/punctuation,
   clipped/wrapped/ellipsized text and narrow/widescreen layouts; toggle
   `hires off`/`on` live and compare. Check missing-source glyphs remain legible.
   Review visual weight/proportions and measure dirty redraw time. Repeat
   the same X menu + Party heap measurements; confirm LOW clears and headroom
-  recovers before accepting this revision.
+  recovers with the reduced font payload.
 - Console/emulator sharpness and actual runtime CFNT variations are not
-  proven by synthetic host tests. No emulator
-  or Computer Use was invoked, and no commit/push/branch switch was made.
+  proven by synthetic host tests. Emulator validation of the reduced font
+  payload remains pending.

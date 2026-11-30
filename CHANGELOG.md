@@ -6,6 +6,8 @@ All notable changes for players are listed here. Versions follow [Semantic Versi
 
 ### Added
 
+- High-resolution native System/Large menu text uses 64 px Roboto outline coverage for an English character subset, preserving system-font layout. Packed font data and cache metadata add less than 58 KiB; decoded glyphs reuse the existing cache allocation. Unsupported characters retain the runtime font; `hires off` output is unchanged.
+
 - Native battle power controls: R arms a screenshot-confirmed Mega Evolution or Z-Power button before a move; L keeps descriptions. Power taps are guarded and host-tested. Static button-text probes tolerate the observed animations; Z submission permits only confirmed gold rows, and B returns once to normal moves. Repaired native flows still need emulator validation.
 
 - Native top-screen Ride Pager: follows the game's Y menu, shows usable/current/registered rides, selects with Up/Down and A/Y, and closes with B. Field D-pad shortcuts stay with the game; fixed English labels and no registration controls yet. Emulator verification pending.
@@ -44,7 +46,6 @@ All notable changes for players are listed here. Versions follow [Semantic Versi
 
 ### Fixed
 
-- High-resolution native System/Large menu text uses 64 px Roboto outline coverage for an English character subset, preserving system-font layout. Packed font data and cache metadata add less than 58 KiB; decoded glyphs reuse the existing cache allocation. Unsupported characters retain the runtime font; `hires off` output is unchanged.
 - SOS foe info follows the last live target through record reorder and skips fainted history. Target names use the plate width, empty own-ally slots say Empty, and unavailable plates are grey with contained sub-labels. The trainer Run note now fits its pill.
 
 - SOS/Royal target screens open by their verified vtable; named target choices skip empty, fainted, self and ally slots. Known spread moves get a single confirmation.
