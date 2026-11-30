@@ -69,7 +69,7 @@ Omega Ruby loads CRO modules: `code.bin` names 94 `rom:/Dll*.cro` files (`DllFie
 
 Checked at runtime (2026-11-23, `peek` from a script, nothing saved): language screen → `DllLangSelect`, title screen → `DllTitle`, name keyboard → `DllStrInput`, overworld (truck) → `DllField` (scene vtable `+0x1072C4` in a module at `0x6F3000`), Trainer Card opened from the PokéNav → `DllTrainerCase`. While the Trainer Card is open its CRO sits at `0x6F3000`, where `DllField` was, so the field module is unloaded during apps. The GameManager was at `0x08C650B4` and the ProcManager at `0x08C6A180` in both runs. The scene object address stayed `0x08C65224` across scenes (the allocator reuses the slot), so the plugin must compare vtables, not object addresses.
 
-**Wired:** `GameInfo::scene` (`ScenePath`) describes the pointer chain, and `CurrentScene()` uses it for scene commands, logging and automatic panel selection. Omega Ruby now has `FeatureScenes`, without the USUM engine; `Offsets.sceneManager` stays zero. Its default scene modes are `DllTitle = off`, `DllField = off` (overworld; PokeNav Plus on the bottom screen), and `DllStrInput = full` (name keyboard needs touch). Party/Bag may live in CROs here (`DllBag.cro` exists) rather than in the main image.
+**Wired:** `GameInfo::scene` (`ScenePath`) describes the pointer chain, and `CurrentScene()` uses it for scene commands, logging and automatic panel selection. Omega Ruby now has `FeatureScenes`, without the USUM engine; `Offsets.sceneManager` stays zero. Its default scene modes are `DllTitle = off`, `DllSangoIntro = off` (Birch's intro; its bottom screen is black), `DllField = off` (overworld; PokeNav Plus on the bottom screen), `DllStrInput = full` (name keyboard needs touch), `DllPokeList = full` (Party; its top screen is a blank green background), `DllBag = panel` (the top screen shows the pocket and item text) and `DllStatus = panel` (summary; the panel holds the move list over the stats page). Party, Bag and summary are their own CROs (`DllPokeList`, `DllBag`, `DllStatus`), checked in-game on 2026-11-30 from the X menu (Pokémon → A → Summary). Not met yet: the PC boxes.
 
 Boot test (2026-11-23, new game, `auto on`, nothing saved). Scene log and the mode the auto panel chose:
 
@@ -115,6 +115,15 @@ Now wired: `fieldMenuFlag` in the game table supplies the address, AutoPanel rea
 
 With the flag wired in (2026-11-24, from the save, auto on): X turns the panel on (`auto: …, menu open`), B and the menu's ✕ turn it off, and a Bag round trip (`DllBag` panel → back to the open menu, panel) works. **Flicker:** once, while the field was loading after Continue, the flag read 1 for about two frames (log: panel on at top frame 1995, off at 1996). USUM needed `FieldSettle` for the same kind of blip; Omega Ruby may need a short hold too.
 
+**Hold (2026-11-30):** AutoPanel now reads the flag through `FlagHold` (`Includes/FlagHold.hpp`, host-tested by `tests/flag_hold_test.cpp`): a change only counts once the raw flag has read the new value for 10 frames in a row, both ways, and the count runs across scene changes. On the save in Birch's lab with `auto on`, Continue from the title:
+
+| Build | Continue boots | Panel blip on entering `DllField` |
+|---|---|---|
+| `main` (`cd25761`) | 6 | 6 (on for 1 frame, e.g. top frames 1126 → 1128 → 1129) |
+| hold | 8 | 0 |
+
+With the hold: X turns the panel on and B turns it off (each 10 frames after the flag changes; checked twice); a Bag round trip keeps the panel on with no blink; X → Pokémon goes panel → off for 4 frames → `DllPokeList` full (before the hold: off for 13 frames); summary (`DllStatus`) panel; B back to Party full. Coming back from Party to the open X menu the panel is off for 13 frames before it returns: the flag is 0 while the field reloads and the hold adds 10 frames to its return (before the hold this gap was about 3 frames). Whether that gap is visible behind the game's fade is not checked. The flag also reads 1 on `DllFieldDemo`, `DllTitle` and `DllStartMenu` (the Continue menu); no `.xmenu` mode is set for those scenes, so it changes nothing there.
+
 The `oruby1` test instance has an in-game save, last made 2026-11-24 in Birch's lab (1:34 play time) with Torchic in the party, so later tests can Continue instead of replaying the intro. `tools/startpoint.py` waits for `FieldRo` after loading, so it doesn't support Omega Ruby start points yet.
 
 ## Next steps
@@ -122,4 +131,4 @@ The `oruby1` test instance has an in-game save, last made 2026-11-24 in Birch's 
 1. Pick the target builds (latest update per game) and get dumps of X, Y and Alpha Sapphire plus updates.
 2. Port additional game-specific constants only as their features gain Gen 6 support. Image layout and feature flags are already per-game; Omega Ruby enables only the core features.
 3. Check L+R and ZL with a real pad on Omega Ruby.
-4. Hold the X menu flag for a few frames before the auto panel acts on it (the load-time flicker above). Consider `DllSangoIntro = off` (its bottom screen is black). Add defaults for more `Dll…` scenes as they are met (boxes, summary).
+4. Done (2026-11-30): the X menu flag hold, `DllSangoIntro = off`, and defaults for Party, Bag and summary. Still open: a default for the PC boxes once they are met in-game, and the 13-frame panel gap when coming back from Party to the open X menu (see the hold above).

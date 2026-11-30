@@ -3,6 +3,7 @@
 #include <CTRPluginFramework.hpp>
 
 #include "FieldSettle.hpp"
+#include "FlagHold.hpp"
 #include "Game.hpp"
 #include "Panel.hpp"
 #include "Scene.hpp"
@@ -25,6 +26,7 @@ namespace OneScreen
     static bool s_menuOpen = false;     // X menu overlay in the current game
     static int s_fieldState = -1;       // last FieldState() that worked, -1 if none yet
     static FieldSettle s_settle;        // the field state must hold before it counts
+    static FlagHold s_menuHold;
     static int s_unread = 0;            // frames in a row the field state couldn't be read
 
     // It can't be read for a few frames while the field loads; past this,
@@ -93,10 +95,12 @@ namespace OneScreen
 
         if (!usum)
         {
+            // Ignore short blips both ways; keep holding across scenes (e.g. Bag).
             const GameInfo *game = CurrentGame();
             u32 flag = 0;
-            s_menuOpen = game && game->fieldMenuFlag != 0
-                         && Process::Read32(game->fieldMenuFlag, flag) && flag != 0;
+            const bool raw = game && game->fieldMenuFlag != 0
+                             && Process::Read32(game->fieldMenuFlag, flag) && flag != 0;
+            s_menuOpen = s_menuHold.Read(raw);
         }
 
         if (!s_enabled || s_override || s_scene.empty() || waiting)
