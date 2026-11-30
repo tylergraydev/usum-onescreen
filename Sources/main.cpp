@@ -50,6 +50,18 @@ namespace CTRPluginFramework
 {
     static const OneScreen::GameInfo *s_game = nullptr;
 
+    static bool ScenesEnabled(void)
+    {
+        return s_game && (s_game->features & OneScreen::FeatureScenes) && s_game->scene.global != 0;
+    }
+
+    // Engine readers also need a known scene manager; never pass an unknown global.
+    static bool UsumEnabled(void)
+    {
+        return s_game && (s_game->features & OneScreen::FeatureUsumEngine) && ScenesEnabled()
+            && s_game->offsets.sceneManager != 0;
+    }
+
     static const char *LogPath = "/usum-onescreen.log";
     static const char *SettingsPath = "/usum-onescreen.ini";
 
@@ -62,7 +74,7 @@ namespace CTRPluginFramework
     // Runs when the game is closing.
     void OnProcessExit(void)
     {
-        OneScreen::PhotoModeRequest(false);
+        if (UsumEnabled()) OneScreen::PhotoModeRequest(false);
     }
 
     // usum-onescreen.log at the SD card root is rewritten each boot, so a test
@@ -122,13 +134,22 @@ namespace CTRPluginFramework
             if (settings.debugDisabled)
                 WriteLog("debug: disabled " + OneScreen::DescribeDebugDisabled(settings.debugDisabled), false);
         }
-        OneScreen::ButtonsSetPhotoCombo(settings.photoKey);
-        OneScreen::AutoPanelSetEnabled(settings.autoPanel);
+        // Never reserve engine-only combos on a core-only game.
+        if (!UsumEnabled())
+        {
+            OneScreen::ButtonsSetCombo(0);
+            OneScreen::ButtonsSetSaveCombo(0);
+        }
+        OneScreen::ButtonsSetPhotoCombo(UsumEnabled() ? settings.photoKey : 0);
+        OneScreen::AutoPanelSetEnabled(ScenesEnabled() && settings.autoPanel);
         WriteLog("settings: " + OneScreen::DescribeSettings(settings), false);
-        WriteLog(OneScreen::SetWidescreenAspect(settings.aspect), false);
-        OneScreen::BattleScreenSetLayout(settings.battleLayout);
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Fasttext))
-            WriteLog(OneScreen::ApplyFastTextSettings(s_game->offsets.sceneManager), false);
+        if (UsumEnabled())
+        {
+            WriteLog(OneScreen::SetWidescreenAspect(settings.aspect), false);
+            OneScreen::BattleScreenSetLayout(settings.battleLayout);
+            if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Fasttext))
+                WriteLog(OneScreen::ApplyFastTextSettings(s_game->offsets.sceneManager), false);
+        }
     }
 
     // Sets `key = value` in [section] of /usum-onescreen.ini (SetIniValue:
@@ -293,8 +314,6 @@ namespace CTRPluginFramework
     static const char *CommandPath = "/usum-cmd.txt";
 
     // Global data + bss of USUM v1.2 (from the exheader): 0x669000 .. 0x6D5F44.
-    static const u32 SnapStart = 0x00669000;
-    static const u32 SnapEnd   = 0x006D6000;
 
     // Writes the game's global data to /usum-snap-NAME.bin for offline diffing.
     static void WriteSnapshot(const std::string &name)
@@ -303,7 +322,7 @@ namespace CTRPluginFramework
         const std::string path = "/usum-snap-" + name + ".bin";
         if (File::Open(file, path, File::WRITE | File::CREATE | File::TRUNCATE) != File::SUCCESS)
             return;
-        file.Write((const void *)SnapStart, SnapEnd - SnapStart);
+        file.Write((const void *)s_game->layout.dataStart, s_game->layout.imageEnd - s_game->layout.dataStart);
         file.Close();
     }
 
@@ -314,7 +333,7 @@ namespace CTRPluginFramework
 
     static bool IsVtable(u32 v)
     {
-        return v >= 0x005BC000 && v < 0x00669000 && (v & 3) == 0;
+        return v >= s_game->layout.rodataStart && v < s_game->layout.dataStart && (v & 3) == 0;
     }
 
     // For every global word that points into the heap, looks at the first 64
@@ -324,7 +343,7 @@ namespace CTRPluginFramework
     static void WriteVtableScan(const std::string &name)
     {
         std::vector<u32> records;
-        for (u32 g = SnapStart; g < SnapEnd; g += 4)
+        for (u32 g = s_game->layout.dataStart; g < s_game->layout.imageEnd; g += 4)
         {
             const u32 p = *(const u32 *)g;
             if (!IsHeapPointer(p) || (p & 3) != 0)
@@ -388,13 +407,28 @@ namespace CTRPluginFramework
 
     static void RunCommand(const std::string &line)
     {
+        const std::string cmd = line.substr(0, line.find_first_of(" \t"));
+        const bool sceneCommand = cmd == "scene" || cmd == "auto";
+        static const char *engineCommands[] = {
+            "photo", "battle", "where", "party", "bag", "box", "panels", "fov", "aspect", "cullnames",
+            "battleui", "fasttext", "battlespeed", "battlelayout", "action", "xmenu", "keyboard", "pokedex",
+            "screens", "bagui", "map", "rotom", "partyui", "save", "pc", "boxes", "uitheme"
+        };
+        bool unsupported = sceneCommand && !ScenesEnabled();
+        for (const char *name : engineCommands)
+            if (cmd == name && !UsumEnabled()) unsupported = true;
+        if (unsupported)
+        {
+            WriteLog(cmd + ": not supported on this game", false);
+            return;
+        }
         if (line == "photo on" || line == "photo off" || line == "photo status")
         {
             if (line != "photo status") OneScreen::PhotoModeRequest(line == "photo on");
             WriteLog(OneScreen::PhotoModeStatus(), false);
             return;
         }
-        if (OneScreen::PhotoModeActive())
+        if (UsumEnabled() && OneScreen::PhotoModeActive())
         {
             WriteLog("cmd: refused while photo mode is active: " + line, false);
             return;
@@ -475,7 +509,7 @@ namespace CTRPluginFramework
                 : "widescreen: invalid aspect (use 0, off, a positive float, 16:9 or 21:9)", false);
         }
         else if (line == "scene")
-            WriteLog("scene: " + OneScreen::SceneModule(s_game->offsets.sceneManager), false);
+            WriteLog("scene: " + OneScreen::CurrentScene(), false);
         else if (line.compare(0, 7, "uidemo ") == 0)
         {
             static const char *modes[] = { "off", "on", "shade", "direct" };
@@ -853,15 +887,15 @@ namespace CTRPluginFramework
         if (!OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Framecallback) || !OnPluginStack())
             return;
 
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Photomode)
+        if (UsumEnabled() && OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Photomode)
             && OneScreen::PhotoModeUpdate(s_game->offsets.sceneManager, PollCommands))
             return; // Do not replay the exit chord into other plugin controls.
 
         const u32 panelKey = OneScreen::GetSettings().panelKey;
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Panel) && !OneScreen::QuickSaveRunning() && panelKey != 0 && Controller::IsKeysPressed(panelKey))
+        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Panel) && (!UsumEnabled() || !OneScreen::QuickSaveRunning()) && panelKey != 0 && Controller::IsKeysPressed(panelKey))
         {
             OneScreen::CyclePanelMode();
-            OneScreen::AutoPanelManualOverride();
+            if (ScenesEnabled()) OneScreen::AutoPanelManualOverride();
             WriteLog(OneScreen::PanelStatus(), false);
         }
 
@@ -870,40 +904,43 @@ namespace CTRPluginFramework
         if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Buttons))
             OneScreen::ButtonsUpdate();
 
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Fasttext))
+        if (UsumEnabled())
         {
-            const std::string speedLog = OneScreen::FastTextFrame(s_game->offsets.sceneManager);
-            if (!speedLog.empty())
-                WriteLog(speedLog, false);
-        }
+            if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Fasttext))
+            {
+                const std::string speedLog = OneScreen::FastTextFrame(s_game->offsets.sceneManager);
+                if (!speedLog.empty())
+                    WriteLog(speedLog, false);
+            }
 
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Battlewidescreen))
-        {
-            const std::string battleWideLog = OneScreen::BattleWidescreenFrame(s_game->offsets.sceneManager);
-            if (!battleWideLog.empty())
-                WriteLog(battleWideLog, false);
-        }
+            if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Battlewidescreen))
+            {
+                const std::string battleWideLog = OneScreen::BattleWidescreenFrame(s_game->offsets.sceneManager);
+                if (!battleWideLog.empty())
+                    WriteLog(battleWideLog, false);
+            }
 
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Widescreen))
-        {
-            const std::string cullLog = OneScreen::WidescreenFrame();
-            if (!cullLog.empty())
-                WriteLog(cullLog, false);
-        }
+            if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Widescreen))
+            {
+                const std::string cullLog = OneScreen::WidescreenFrame();
+                if (!cullLog.empty())
+                    WriteLog(cullLog, false);
+            }
 
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Actions))
-        {
-            std::vector<std::string> actionLog;
-            OneScreen::ActionsUpdate(s_game->offsets.sceneManager, actionLog);
-            for (const std::string &line : actionLog)
-                WriteLog(line, false);
-        }
+            if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Actions))
+            {
+                std::vector<std::string> actionLog;
+                OneScreen::ActionsUpdate(s_game->offsets.sceneManager, actionLog);
+                for (const std::string &line : actionLog)
+                    WriteLog(line, false);
+            }
 
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Quicksave))
-        {
-            std::vector<std::string> saveLog;
-            OneScreen::QuickSaveUpdate(s_game->offsets.sceneManager, saveLog);
-            for (const std::string &line : saveLog) WriteLog(line, false);
+            if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Quicksave))
+            {
+                std::vector<std::string> saveLog;
+                OneScreen::QuickSaveUpdate(s_game->offsets.sceneManager, saveLog);
+                for (const std::string &line : saveLog) WriteLog(line, false);
+            }
         }
 
         ++frames;
@@ -914,9 +951,9 @@ namespace CTRPluginFramework
         }
 
         // Scene changes are checked four times a second.
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Scene) && frames % 15 == 0)
+        if (ScenesEnabled() && OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Scene) && frames % 15 == 0)
         {
-            const std::string now = OneScreen::SceneModule(s_game->offsets.sceneManager);
+            const std::string now = OneScreen::CurrentScene();
             if (now != scene)
             {
                 scene = now;
@@ -924,7 +961,7 @@ namespace CTRPluginFramework
             }
 
             static std::string battle;
-            const std::string state = scene == "Battle"
+            const std::string state = UsumEnabled() && scene == "Battle"
                 ? OneScreen::DescribeBattle(OneScreen::ReadBattle(s_game->offsets.sceneManager)) : "";
             if (state != battle)
             {
@@ -934,7 +971,7 @@ namespace CTRPluginFramework
             }
         }
 
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Battlescreen))
+        if (UsumEnabled() && OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Battlescreen))
         {
             std::vector<std::string> battleLog;
             OneScreen::BattleScreenUpdate(s_game->offsets.sceneManager, scene, battleLog);
@@ -942,112 +979,116 @@ namespace CTRPluginFramework
                 WriteLog(line, false);
         }
 
-        const int fieldState = OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Fieldstate) && scene == "FieldRo" ? OneScreen::FieldState(s_game->offsets.sceneManager) : -1;
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Panel)
+        const int fieldState = UsumEnabled() && OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Fieldstate) && scene == "FieldRo" ? OneScreen::FieldState(s_game->offsets.sceneManager) : -1;
+        if (ScenesEnabled() && OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Panel)
             && OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Autopanel)
             && OneScreen::AutoPanelUpdate(scene, OneScreen::ButtonsGameHeld(), fieldState))
             WriteLog(OneScreen::AutoPanelStatus() + " -> " + OneScreen::PanelStatus(), false);
 
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Xmenu))
+        if (UsumEnabled())
         {
-            std::vector<std::string> xmenuLog;
-            OneScreen::XMenuUpdate(s_game->offsets.sceneManager, scene, fieldState, xmenuLog);
-            for (const std::string &line : xmenuLog)
-                WriteLog(line, false);
+            if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Xmenu))
+            {
+                std::vector<std::string> xmenuLog;
+                OneScreen::XMenuUpdate(s_game->offsets.sceneManager, scene, fieldState, xmenuLog);
+                for (const std::string &line : xmenuLog)
+                    WriteLog(line, false);
+            }
+
+            if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Keyboard))
+            {
+                std::vector<std::string> keyboardLog;
+                OneScreen::KeyboardUpdate(s_game->offsets.sceneManager, keyboardLog);
+                for (const std::string &line : keyboardLog)
+                    WriteLog(line, false);
+            }
+
+            if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Pokedex))
+            {
+                std::vector<std::string> dexLog;
+                OneScreen::PokedexUpdate(s_game->offsets.sceneManager, scene, dexLog);
+                for (const std::string &line : dexLog)
+                    WriteLog(line, false);
+            }
+
+            if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Subscreens))
+            {
+                std::vector<std::string> screensLog;
+                OneScreen::SubScreensUpdate(s_game->offsets.sceneManager, scene, screensLog);
+                for (const std::string &line : screensLog)
+                    WriteLog(line, false);
+            }
+
+            if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Bag))
+            {
+                std::vector<std::string> bagLog;
+                OneScreen::BagUpdate(s_game->offsets.sceneManager, scene, bagLog);
+                for (const std::string &line : bagLog)
+                    WriteLog(line, false);
+            }
+
+            if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Map))
+            {
+                std::vector<std::string> mapLog;
+                OneScreen::MapUpdate(s_game->offsets.sceneManager, scene, fieldState, mapLog);
+                for (const std::string &line : mapLog)
+                    WriteLog(line, false);
+            }
+
+            if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Rotom))
+            {
+                std::vector<std::string> rotomLog;
+                OneScreen::RotomPromptUpdate(s_game->offsets.sceneManager, scene, fieldState, rotomLog);
+                for (const std::string &line : rotomLog)
+                    WriteLog(line, false);
+            }
+
+            if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Party))
+            {
+                std::vector<std::string> partyLog;
+                OneScreen::PartyScreenUpdate(s_game->offsets.sceneManager, scene, partyLog);
+                for (const std::string &line : partyLog)
+                    WriteLog(line, false);
+            }
+
+            if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Boxes))
+            {
+                std::vector<std::string> boxesLog;
+                OneScreen::BoxesUpdate(s_game->offsets.sceneManager, scene, boxesLog);
+                for (const std::string &line : boxesLog)
+                    WriteLog(line, false);
+            }
+
+            if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Pcanywhere))
+            {
+                std::vector<std::string> pcLog;
+                OneScreen::PcAnywhereUpdate(s_game->offsets.sceneManager, scene, pcLog);
+                for (const std::string &line : pcLog)
+                    WriteLog(line, false);
+            }
+
+            if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Assets))
+            {
+                std::vector<std::string> assetsLog;
+                OneScreen::UI::AssetsUpdate(scene, assetsLog);
+                for (const std::string &line : assetsLog)
+                    WriteLog(line, false);
+            }
+
+            if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Theme))
+            {
+                std::vector<std::string> themeLog;
+                OneScreen::ThemeScreenUpdate(s_game->offsets.sceneManager, themeLog);
+                for (const std::string &line : themeLog)
+                    WriteLog(line, false);
+            }
+
+            if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Sidepanels))
+            {
+                OneScreen::SidePanelsUpdate(s_game->offsets.sceneManager);
+            }
         }
 
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Keyboard))
-        {
-            std::vector<std::string> keyboardLog;
-            OneScreen::KeyboardUpdate(s_game->offsets.sceneManager, keyboardLog);
-            for (const std::string &line : keyboardLog)
-                WriteLog(line, false);
-        }
-
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Pokedex))
-        {
-            std::vector<std::string> dexLog;
-            OneScreen::PokedexUpdate(s_game->offsets.sceneManager, scene, dexLog);
-            for (const std::string &line : dexLog)
-                WriteLog(line, false);
-        }
-
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Subscreens))
-        {
-            std::vector<std::string> screensLog;
-            OneScreen::SubScreensUpdate(s_game->offsets.sceneManager, scene, screensLog);
-            for (const std::string &line : screensLog)
-                WriteLog(line, false);
-        }
-
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Bag))
-        {
-            std::vector<std::string> bagLog;
-            OneScreen::BagUpdate(s_game->offsets.sceneManager, scene, bagLog);
-            for (const std::string &line : bagLog)
-                WriteLog(line, false);
-        }
-
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Map))
-        {
-            std::vector<std::string> mapLog;
-            OneScreen::MapUpdate(s_game->offsets.sceneManager, scene, fieldState, mapLog);
-            for (const std::string &line : mapLog)
-                WriteLog(line, false);
-        }
-
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Rotom))
-        {
-            std::vector<std::string> rotomLog;
-            OneScreen::RotomPromptUpdate(s_game->offsets.sceneManager, scene, fieldState, rotomLog);
-            for (const std::string &line : rotomLog)
-                WriteLog(line, false);
-        }
-
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Party))
-        {
-            std::vector<std::string> partyLog;
-            OneScreen::PartyScreenUpdate(s_game->offsets.sceneManager, scene, partyLog);
-            for (const std::string &line : partyLog)
-                WriteLog(line, false);
-        }
-
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Boxes))
-        {
-            std::vector<std::string> boxesLog;
-            OneScreen::BoxesUpdate(s_game->offsets.sceneManager, scene, boxesLog);
-            for (const std::string &line : boxesLog)
-                WriteLog(line, false);
-        }
-
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Pcanywhere))
-        {
-            std::vector<std::string> pcLog;
-            OneScreen::PcAnywhereUpdate(s_game->offsets.sceneManager, scene, pcLog);
-            for (const std::string &line : pcLog)
-                WriteLog(line, false);
-        }
-
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Assets))
-        {
-            std::vector<std::string> assetsLog;
-            OneScreen::UI::AssetsUpdate(scene, assetsLog);
-            for (const std::string &line : assetsLog)
-                WriteLog(line, false);
-        }
-
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Theme))
-        {
-            std::vector<std::string> themeLog;
-            OneScreen::ThemeScreenUpdate(s_game->offsets.sceneManager, themeLog);
-            for (const std::string &line : themeLog)
-                WriteLog(line, false);
-        }
-
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Sidepanels))
-        {
-            OneScreen::SidePanelsUpdate(s_game->offsets.sceneManager);
-        }
         if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Panel)
             && OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Shot))
             OneScreen::ShotPoll();
@@ -1081,9 +1122,9 @@ namespace CTRPluginFramework
 
     static bool OnMenuOpening(void)
     {
-        if (!OneScreen::PhotoModeCanOpenMenu()) return false;
+        if (UsumEnabled() && !OneScreen::PhotoModeCanOpenMenu()) return false;
         const u32 photoKey = OneScreen::GetSettings().photoKey;
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Photomode) && photoKey != 0 && (Controller::GetKeysDown() & photoKey) == photoKey)
+        if (UsumEnabled() && OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Photomode) && photoKey != 0 && (Controller::GetKeysDown() & photoKey) == photoKey)
         {
             OneScreen::PhotoModeRequest(true);
             return false; // photo_key may include CTRPF's default Select hotkey
@@ -1179,29 +1220,35 @@ namespace CTRPluginFramework
         if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Framecallback))
             panel->Enable();
 
-        s_autoEntry = new MenuEntry("Auto panel", nullptr, ToggleAutoPanel,
-                                    "Switch between following the scene and staying as set. "
-                                    "Lasts until the next boot; set auto in usum-onescreen.ini to keep it.");
-        menu += s_autoEntry;
-        s_layoutEntry = new MenuEntry("Battle layout", nullptr, CycleBattleLayout,
-                                      "Change how the battle menu looks. Saved to usum-onescreen.ini.");
-        menu += s_layoutEntry;
-        s_textEntry = new MenuEntry("Instant text", nullptr, ToggleInstantText,
-            "Toggle instant typing. Page ends still need a press. Saved to usum-onescreen.ini.");
-        menu += s_textEntry;
-        s_speedEntry = new MenuEntry("Battle speed", nullptr, CycleBattleSpeed,
-            "Cycle Normal, Fast, Instant for message waits and HP/EXP bars. Saved to usum-onescreen.ini.");
-        menu += s_speedEntry;
-        menu += new MenuEntry("Open PC (Boxes)", nullptr, OpenPc,
-                              "Open the PC boxes here, as at a Pokemon Center PC. Works in the overworld "
-                              "when nothing else is going on; they open when this menu closes. "
-                              "pc_key in usum-onescreen.ini sets a button combo for it.");
-        menu += new MenuEntry("Photo mode (close menu to enter)", nullptr, RequestPhoto,
-            "Freeze the game and hide plugin overlays after closing this menu. "
-            "Exit with photo_key, or B when no combo is configured. photo on|off|status also works.");
-        menu += new MenuEntry("Quick save", nullptr, QuickSave,
-                              "Save your adventure through the game's save flow after closing this menu. "
-                              "Only available in the idle overworld. save_key sets an optional combo.");
+        if (ScenesEnabled())
+        {
+            s_autoEntry = new MenuEntry("Auto panel", nullptr, ToggleAutoPanel,
+                                        "Switch between following the scene and staying as set. "
+                                        "Lasts until the next boot; set auto in usum-onescreen.ini to keep it.");
+            menu += s_autoEntry;
+        }
+        if (UsumEnabled())
+        {
+            s_layoutEntry = new MenuEntry("Battle layout", nullptr, CycleBattleLayout,
+                                          "Change how the battle menu looks. Saved to usum-onescreen.ini.");
+            menu += s_layoutEntry;
+            s_textEntry = new MenuEntry("Instant text", nullptr, ToggleInstantText,
+                "Toggle instant typing. Page ends still need a press. Saved to usum-onescreen.ini.");
+            menu += s_textEntry;
+            s_speedEntry = new MenuEntry("Battle speed", nullptr, CycleBattleSpeed,
+                "Cycle Normal, Fast, Instant for message waits and HP/EXP bars. Saved to usum-onescreen.ini.");
+            menu += s_speedEntry;
+            menu += new MenuEntry("Open PC (Boxes)", nullptr, OpenPc,
+                                  "Open the PC boxes here, as at a Pokemon Center PC. Works in the overworld "
+                                  "when nothing else is going on; they open when this menu closes. "
+                                  "pc_key in usum-onescreen.ini sets a button combo for it.");
+            menu += new MenuEntry("Photo mode (close menu to enter)", nullptr, RequestPhoto,
+                "Freeze the game and hide plugin overlays after closing this menu. "
+                "Exit with photo_key, or B when no combo is configured. photo on|off|status also works.");
+            menu += new MenuEntry("Quick save", nullptr, QuickSave,
+                                  "Save your adventure through the game's save flow after closing this menu. "
+                                  "Only available in the idle overworld. save_key sets an optional combo.");
+        }
         menu += new MenuEntry("View settings", nullptr, ShowSettings,
                               "Show the settings in use, read from /usum-onescreen.ini at boot.");
         menu += new MenuEntry("Reload settings file", nullptr, ReloadSettings,
@@ -1242,38 +1289,45 @@ namespace CTRPluginFramework
 
         LoadSettings(true);
 
-        OneScreen::BattleScreenSetEnabled(OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Battlescreen));
-        // Before the panel: its callback takes the screenshots, so it must
-        // run after the native menus have drawn.
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Xmenu))
-            OneScreen::StartXMenu();
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Keyboard))
-            OneScreen::StartKeyboard();
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Pokedex))
-            OneScreen::StartPokedex();
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Subscreens))
-            OneScreen::StartSubScreens();
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Bag))
-            OneScreen::StartBag();
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Map))
-            OneScreen::StartMap();
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Rotom))
-            OneScreen::StartRotomPrompt();
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Party))
-            OneScreen::StartPartyScreen();
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Boxes))
-            OneScreen::StartBoxes();
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Theme))
-            OneScreen::StartThemeScreen();
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Sidepanels))
-            OneScreen::StartSidePanels();
+        if (UsumEnabled())
+        {
+            OneScreen::BattleScreenSetEnabled(OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Battlescreen));
+            // Before the panel: its callback takes the screenshots, so it must
+            // run after the native menus have drawn.
+            if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Xmenu))
+                OneScreen::StartXMenu();
+            if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Keyboard))
+                OneScreen::StartKeyboard();
+            if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Pokedex))
+                OneScreen::StartPokedex();
+            if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Subscreens))
+                OneScreen::StartSubScreens();
+            if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Bag))
+                OneScreen::StartBag();
+            if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Map))
+                OneScreen::StartMap();
+            if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Rotom))
+                OneScreen::StartRotomPrompt();
+            if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Party))
+                OneScreen::StartPartyScreen();
+            if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Boxes))
+                OneScreen::StartBoxes();
+            if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Theme))
+                OneScreen::StartThemeScreen();
+            if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Sidepanels))
+                OneScreen::StartSidePanels();
+        }
+
+        OneScreen::PanelSetUsumEngine(UsumEnabled());
         if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Panel))
             OneScreen::StartPanel(OneScreen::PanelMode::Off, s_game->offsets.gxDisplayTransfer.address,
                               s_game->offsets.gxTextureCopy.address);
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Actions))
+        if (UsumEnabled() && OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Actions))
             OneScreen::StartActions();
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Gpuquad))
+        if (s_game->offsets.gxProcessList.address != 0 && OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Gpuquad))
             WriteLog(OneScreen::UI::StartGpuQuad(s_game->offsets.gxDisplayTransfer.address), false);
+        else if (s_game->offsets.gxProcessList.address == 0)
+            WriteLog("gpuquad: gxProcessList not found yet, skipped", false);
 
         if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Cursor))
         {
@@ -1289,22 +1343,25 @@ namespace CTRPluginFramework
             WriteLog(buttonsReport, false);
         }
 
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Pcanywhere))
+        if (UsumEnabled())
         {
-            std::string pcReport;
-            OneScreen::StartPcAnywhere(pcReport);
-            WriteLog(pcReport, false);
-        }
+            if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Pcanywhere))
+            {
+                std::string pcReport;
+                OneScreen::StartPcAnywhere(pcReport);
+                WriteLog(pcReport, false);
+            }
 
-        if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Widescreen))
-        {
-            std::string widescreenReport;
-            OneScreen::StartWidescreen(widescreenReport);
-            WriteLog(widescreenReport, false);
+            if (OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Widescreen))
+            {
+                std::string widescreenReport;
+                OneScreen::StartWidescreen(widescreenReport);
+                WriteLog(widescreenReport, false);
+            }
         }
 
         PluginMenu *menu = new PluginMenu("USUM One Screen", 0, 1, 1,
-                                          "Top-screen-only play for Ultra Sun / Ultra Moon.");
+                                          std::string("Top-screen-only play for ") + s_game->name + ".");
 
         menu->SynchronizeWithFrame(OneScreen::DebugEnabled(OneScreen::DebugSubsystem::Framesync));
         menu->OnOpening = OnMenuOpening;
