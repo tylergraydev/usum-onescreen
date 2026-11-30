@@ -2,9 +2,12 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <cmath>
 
 #include "UI/Layout.hpp"
 #include "UI/Theme.hpp"
+#include "UI/Motion.hpp"
+#include "UI/GameAssets.hpp"
 
 namespace OneScreen
 {
@@ -380,6 +383,30 @@ namespace OneScreen
         return Rgb(c.r, c.g, c.b, a);
     }
 
+    // Raster's 1x rounded-fill coverage, restricted before computing corner
+    // distances. Large sun rings otherwise visit every corner pixel even when
+    // BlendPixel ultimately rejects it. Keep the original full-render path.
+    static void DrawSunRing(UI::Canvas &canvas, const UI::Rect &r, int radius, UI::Color c)
+    {
+        const auto &surface = canvas.GetSurface();
+        if (canvas.Scale() != 1.f || (surface.width >= XMenuArea.w && surface.height >= XMenuArea.h))
+        {
+            canvas.FillRoundRect(r, radius, c);
+            return;
+        }
+        const UI::Rect area = UI::Intersect(r, canvas.GetClip());
+        const float rad = (float)radius;
+        for (int y = area.y; y < area.Bottom(); ++y)
+            for (int x = area.x; x < area.Right(); ++x)
+            {
+                const float fx = x - r.x + .5f, fy = y - r.y + .5f;
+                const float dx = std::max(0.f, std::max(rad - fx, fx - (r.w - rad)));
+                const float dy = std::max(0.f, std::max(rad - fy, fy - (r.h - rad)));
+                const float cov = std::min(1.f, std::max(0.f, rad - std::sqrt(dx * dx + dy * dy) + .5f));
+                canvas.BlendPixel(x, y, c, (u8)(cov * 255.f + .5f));
+            }
+    }
+
     // The sun: edge colour to a light middle in rings, with rays between.
     static void DrawBackground(UI::Canvas &canvas)
     {
@@ -394,7 +421,7 @@ namespace OneScreen
             const int r = 176 - i * 16;
             const UI::Color c = i < Rings / 2 ? Mix(SunEdge, SunMid, 255 * (i + 1) / (Rings / 2))
                                               : Mix(SunMid, SunCentre, 255 * (i + 1 - Rings / 2) / (Rings / 2));
-            canvas.FillRoundRect(UI::Rect{ cx - r, cy - r, 2 * r, 2 * r }, r, c);
+            DrawSunRing(canvas, UI::Rect{ cx - r, cy - r, 2 * r, 2 * r }, r, c);
         }
         // Twelve rays, as on the game's sun.
         for (int i = 0; i < 12; i += 2)
@@ -460,20 +487,32 @@ namespace OneScreen
     static void DrawCell(UI::Canvas &canvas, const XMenuEntry &e, const UI::Rect &r, bool selected, bool enabled,
                          bool dim)
     {
-        UI::Color color = e.color;
-        if (!enabled)
-            color = Mix(color, Disabled, 200);
-        DrawPill(canvas, r, color);
-        DrawLabel(canvas, e, r, color);
-        // Save shows the Y button at its left end, as in the game.
-        if (std::string(e.name) == "save")
-            Theme::DrawButtonPrompt(canvas, r.x + 6, r.y + (r.h - Theme::PromptHeight) / 2, Theme::Button::Y, "");
-        if (dim && !selected)
-            canvas.FillRoundRect(r, std::min<int>(PillRadius, r.h / 2), Alpha(SunMid, 150));
+        if (!UI::Intersect(UI::Inset(r, -1), canvas.GetClip()).Empty())
+        {
+            UI::Color color = e.color;
+            if (!enabled)
+                color = Mix(color, Disabled, 200);
+            DrawPill(canvas, r, color);
+            DrawLabel(canvas, e, r, color);
+            // Save shows the Y button at its left end, as in the game.
+            if (std::string(e.name) == "save")
+                Theme::DrawButtonPrompt(canvas, r.x + 6, r.y + (r.h - Theme::PromptHeight) / 2, Theme::Button::Y, "");
+            if (dim && !selected)
+                canvas.FillRoundRect(r, std::min<int>(PillRadius, r.h / 2), Alpha(SunMid, 150));
+        }
         // The game marks the selected entry only with its cursor, its tip
         // just inside the pill's left end.
         if (selected)
-            Theme::DrawCursor(canvas, r.x + 8, r.y + r.h / 2);
+        {
+            const UI::Rect cursor = UI::Motion::Cursor(UI::Motion::Screen::XMenu,
+                                                     UI::Rect{ r.x + 8, r.y + r.h / 2, 0, 0 });
+            const UI::GameAssets *assets = UI::GetGameAssets();
+            const UI::Image *icon = assets != nullptr ? assets->Icon(UI::GameIcon::Cursor) : nullptr;
+            UI::Motion::CursorBounds(UI::Motion::Screen::XMenu,
+                icon ? UI::Rect{ cursor.x - icon->h + 1, cursor.y - icon->w / 2, icon->h, icon->w }
+                     : UI::Rect{ cursor.x - Theme::CursorW, cursor.y - 8, Theme::CursorW + 4, 18 });
+            Theme::DrawCursor(canvas, cursor.x, cursor.y);
+        }
     }
 
     // Entry `index` opens a screen that only shows on the bottom screen (the
@@ -490,6 +529,7 @@ namespace OneScreen
     // The prompts row: button chips, or one line of text in a window.
     static void DrawFooter(UI::Canvas &canvas, const UI::Rect &footer, const XMenuView &view)
     {
+        if (UI::Intersect(UI::Inset(footer, 0, -3, 0, -3), canvas.GetClip()).Empty()) return;
         const std::vector<XMenuEntry> &entries = XMenuEntries();
         const bool valid = view.cursor >= 0 && view.cursor < (int)entries.size();
         std::string message;

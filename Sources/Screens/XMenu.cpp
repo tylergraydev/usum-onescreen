@@ -1,3 +1,4 @@
+#include "Usum.hpp"
 #include "Screens/XMenu.hpp"
 
 #include <CTRPluginFramework.hpp>
@@ -19,6 +20,7 @@
 #include "UI/ScreenBuffer.hpp"
 #include "UI/Layer.hpp"
 #include "UI/Theme.hpp"
+#include "UI/Motion.hpp"
 
 namespace OneScreen
 {
@@ -124,6 +126,7 @@ namespace OneScreen
         }
         if (!s_shown)
         {
+            UI::Motion::Reset(UI::Motion::Screen::XMenu);
             s_layer.Hide();
             UI::ScreenBuffer::GiveBack(Owner);
             return false;
@@ -132,6 +135,7 @@ namespace OneScreen
         u8 *const pixels = UI::ScreenBuffer::Borrow(Owner, fresh);
         if (pixels == nullptr)
         {
+            UI::Motion::Reset(UI::Motion::Screen::XMenu);
             s_layer.Hide();
             return false;   // another screen holds it: next frame
         }
@@ -150,19 +154,22 @@ namespace OneScreen
                 return false;
             redraw = true;
         }
-        if (redraw)
+        UI::Motion::Begin(UI::Motion::Screen::XMenu, fresh, s_layer.CanAnimate());
+        if (redraw || UI::Motion::Active(UI::Motion::Screen::XMenu))
         {
             XMenuView view;
             view.cursor = s_viewCursor;
             view.opening = s_viewOpening;
             s_layoutLock.Lock();
             view.enabled = s_enabledMask;
-            UI::Canvas canvas = s_layer.Begin();
-            DrawXMenu(canvas, view);
+            UI::Motion::Render(UI::Motion::Screen::XMenu, s_layer, redraw,
+                               [&](UI::Canvas &canvas) { DrawXMenu(canvas, view); });
+            UI::Motion::End();
             s_layoutLock.Unlock();
             s_drawnVersion = version;
             s_drawnGameFont = gameFont;
         }
+        UI::Motion::End(false);
         return s_layer.Present(fb);
     }
 
@@ -207,15 +214,15 @@ namespace OneScreen
     static XMenuGameLayout ReadLayout(void)
     {
         XMenuGameLayout layout;
-        if (!Readable(0x6A59C4, 4))
+        if (!Readable(Usum::GameManagerGlobal, 4))
             return layout;
-        const u32 manager = Read32(0x6A59C4);
+        const u32 manager = Read32(Usum::GameManagerGlobal);
         const u32 data = Readable(manager + 0x24, 4) ? Read32(manager + 0x24) : 0;
         const u32 save = Readable(data + 4, 4) ? Read32(data + 4) : 0;
-        if (!Readable(save, 0x3AE0 + 0x34) || Read32(save) != 0x64F4A0)
+        if (!Readable(save, 0x3AE0 + 0x34) || Read32(save) != Usum::VtSaveData)
             return layout;
         const u32 menu = save + 0x3AE0;
-        if (Read32(menu) != 0x64F510)
+        if (Read32(menu) != Usum::VtMenuSave)
             return layout;
         for (int i = 0; i < 12; i++)
             if (!Process::Read8(menu + 0x0C + i, layout.ids[i]))

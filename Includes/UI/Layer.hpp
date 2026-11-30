@@ -57,6 +57,10 @@ namespace UI
         // A canvas in screen coordinates, clipped to the area and cleared to
         // black (what antialiased edges at the corners blend against).
         Canvas Begin(void);
+        // Restricted 1x sub-surface: even SetClip/ResetClip cannot escape it.
+        // Hi-res publication has no partial-upload contract; callers must snap.
+        Canvas Begin(const Rect &dirty);
+        bool CanAnimate(void) const { return !m_hiRes; }
         // Copies the layer onto screen (which Matches it). Top (400px)
         // surfaces use screen.squeeze about x=200, sampling source corners.
         // Full-screen areas also write cached pillarbox columns outside their

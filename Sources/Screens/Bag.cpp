@@ -1,3 +1,4 @@
+#include "Usum.hpp"
 #include "Screens/Bag.hpp"
 
 #include <atomic>
@@ -20,6 +21,7 @@
 #include "UI/Assets.hpp"
 #include "UI/Device.hpp"
 #include "UI/Layer.hpp"
+#include "UI/Motion.hpp"
 #include "UI/ScreenBuffer.hpp"
 
 namespace OneScreen
@@ -30,20 +32,20 @@ namespace OneScreen
     // docs/BAG.md) ---
 
     // Scene object (main image), top of the scene manager's stack.
-    static const u32 VtBagScene = 0x6488C8;
+    static const u32 VtBagScene = Usum::VtBagScene;
     static const u32 SceneList = 0x88, SceneFrame = 0x90;
     // Item list window: rows shown, cursor row, first row (float, animates).
     static const u32 ListVisible = 0x14, ListCursor = 0x18, ListScroll = 0x1C;
     // Bag frame (Bag CRO): the open pocket as pointers to MyItem slots, mode bytes, param.
-    static const u32 VtBagFrame = 0x16F9C;
+    static const u32 VtBagFrame = Usum::BagFieldFrame;
     static const u32 FrameItems = 0x24, FrameItemCount = 0x28, FrameParam = 0x2C, FrameFlags = 0x4C, FrameMode = 0x54;
     // Bag param: MyItem, the item the menu is about, tab, party column, menu.
     static const u32 ParamMyItem = 0x24, ParamItem = 0x4C, ParamTab = 0x54, ParamPartyList = 0x64;
     static const u32 ParamMenu = 0x80, ParamCommands = 0x84, ParamState = 0xEC;
-    static const u32 VtMyItem = 0x64F3C4, MyItemEnd = 0xE2C;
+    static const u32 VtMyItem = Usum::VtMyItem, MyItemEnd = 0xE2C;
     // Party column (Bag CRO): cursor; menu (main image): entry count.
-    static const u32 VtPartyList = 0x16D98, PartyListCursor = 0x1C6;
-    static const u32 VtMenu = 0x6487C0, MenuCount = 0x158;
+    static const u32 VtPartyList = Usum::BagPartyList, PartyListCursor = 0x1C6;
+    static const u32 VtMenu = Usum::BagMenu, MenuCount = 0x158;
     static const u32 MaxItems = 430, MaxCommands = 8;
 
     static u32 Read32(u32 address)
@@ -162,9 +164,10 @@ namespace OneScreen
     }
 
     // --- Shared with the OSD callback (game thread) ---
-    // Handover without a lock: the plugin thread writes s_view only while
-    // the callback has drawn the latest version, then bumps s_viewVersion;
-    // the callback reads s_view only while the versions differ.
+    // Animation also redraws an unchanged view. Protect it while the
+    // producer publishes and while the OSD callback draws; the callback
+    // skips a busy lock and retries on the next frame.
+    static Mutex         s_viewLock;
     static BagView       s_view;
     static volatile u32  s_viewVersion = 0; // bumped whenever s_view changes
     static volatile u32  s_drawnVersion = 0;
@@ -232,7 +235,7 @@ namespace OneScreen
     // --- Pocket icons and descriptions (loaded once, in a Task) ---
 
     // Current text language (0-9, 2 = English), as in Screens/Map.cpp.
-    static const u32 LanguageByte = 0x671A10;
+    static const u32 LanguageByte = Usum::LanguageByte;
     static BagAssets *s_assets = nullptr;       // set once loaded, never freed or changed
     static std::atomic<int> s_assetsState(0);   // 0 not started, 1 loading, 2 done, 3 logged
     static std::vector<std::string> s_assetsLog;
@@ -506,6 +509,7 @@ namespace OneScreen
             return false;
         if (!s_shown)
         {
+            UI::Motion::Reset(UI::Motion::Screen::Bag);
             s_layer.Hide();
             UI::ScreenBuffer::GiveBack(Owner);
             return false;
@@ -514,6 +518,7 @@ namespace OneScreen
         u8 *const pixels = UI::ScreenBuffer::Borrow(Owner, fresh);
         if (pixels == nullptr)
         {
+            UI::Motion::Reset(UI::Motion::Screen::Bag);
             s_layer.Hide();
             return false;   // another screen still has it: next frame
         }
@@ -527,14 +532,18 @@ namespace OneScreen
                 return false;
             redraw = true;
         }
-        if (redraw)
+        UI::Motion::Begin(UI::Motion::Screen::Bag, fresh, s_layer.CanAnimate());
+        if ((redraw || UI::Motion::Active(UI::Motion::Screen::Bag)) && s_viewLock.TryLock() == 0)
         {
             __sync_synchronize();
-            UI::Canvas canvas = s_layer.Begin();
-            DrawBag(canvas, s_view);
+            UI::Motion::Render(UI::Motion::Screen::Bag, s_layer, redraw,
+                               [&](UI::Canvas &canvas) { DrawBag(canvas, s_view); });
+            UI::Motion::End();
             __sync_synchronize();
-            s_drawnVersion = version;
+            s_drawnVersion = s_viewVersion;
+            s_viewLock.Unlock();
         }
+        UI::Motion::End(false);
         return s_layer.Present(fb);
     }
 
@@ -598,6 +607,7 @@ namespace OneScreen
         else if (s_driver.Busy())
             v.status = "...";
 
+        s_viewLock.Lock();
         const BagView &o = s_view;
         const bool same = o.mode == v.mode && o.tab == v.tab && o.wantTab == v.wantTab && SameItems(o.items, v.items)
                           && o.names == v.names && o.cursor == v.cursor && o.top == v.top && o.commands == v.commands
@@ -607,11 +617,15 @@ namespace OneScreen
         // Not while the callback may still be drawing the last one: try
         // again next frame.
         if (same || s_drawnVersion != s_viewVersion)
+        {
+            s_viewLock.Unlock();
             return;
+        }
         __sync_synchronize();
         s_view = v;
         __sync_synchronize();
         s_viewVersion = s_viewVersion + 1;
+        s_viewLock.Unlock();
     }
 
     static u32 RepeatDir(u32 held, u32 pressed)

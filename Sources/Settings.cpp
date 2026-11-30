@@ -312,6 +312,12 @@ namespace OneScreen
             if (!ParseBattleSpeed(value, k == "battle_messages" ? s.battleMessages : s.battleBars))
                 return "bad " + key + " '" + value + "' (use normal, fast or instant)";
         }
+        else if (k == "ui_motion")
+        {
+            if (v != "on" && v != "off")
+                return "bad ui_motion '" + value + "' (use on or off)";
+            s.uiMotion = v == "on";
+        }
         else if (k == "filter")
         {
             if (!ParseScreenFilter(value, s.filter))
@@ -514,6 +520,8 @@ namespace OneScreen
             "field_fov = 1.0\n"
             "; Side bands: tint (default), pattern, off or blur (hires; otherwise tint).\n"
             "pillarbox = tint\n"
+            "; Native X menu, Party and Bag cursor / HP motion: on or off.\n"
+            "ui_motion = on\n"
             "; Top-screen GPU filter: off (default), warm, cool or vignette.\n"
             "filter = off\n"
             "\n"
@@ -589,6 +597,14 @@ namespace OneScreen
             "; Pokemon Refresh\n"
             "Kawaigari = full\n"
             "BattleVideoPlayer = panel\n"
+            "; Omega Ruby\n"
+            "DllTitle = off\n"
+            "; Overworld; PokeNav Plus on the bottom screen.\n"
+            "DllField = off\n"
+            "; X menu open over the overworld.\n"
+            "DllField.xmenu = panel\n"
+            "; Name keyboard needs touch.\n"
+            "DllStrInput = full\n"
             "; Any scene not listed.\n"
             "default = panel\n";
     }
@@ -605,8 +621,8 @@ namespace OneScreen
     SceneMode ModeForScene(const Settings &settings, const std::string &scene, bool xmenuOpen)
     {
         const SceneMode *mode = nullptr;
-        if (xmenuOpen && Lower(scene) == "fieldro")
-            mode = FindScene(settings, "FieldRo.xmenu");
+        if (xmenuOpen)
+            mode = FindScene(settings, scene + ".xmenu");
         if (mode == nullptr)
             mode = FindScene(settings, scene);
         if (mode == nullptr)
@@ -669,6 +685,7 @@ namespace OneScreen
                           + ", filter " + ScreenFilterName(s.filter)
                           + ", field_fov " + std::to_string(s.fieldFov)
                           + ", pillarbox " + pillarboxes[(int)s.pillarbox]
+                          + ", ui_motion " + (s.uiMotion ? "on" : "off")
                           + ", battle layout " + BattleLayoutName(s.battleLayout) + "\n"
                           + "instant text " + (s.instantText ? "on" : "off")
                           + ", battle messages " + BattleSpeedName(s.battleMessages)
