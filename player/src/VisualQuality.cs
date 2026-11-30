@@ -59,12 +59,43 @@ namespace UsumOneScreen
         {
             string value = home.GetState("visual_quality", "keep");
             int index = Array.IndexOf(Values, value);
-            if (index <= 0) return;
+            if (index < 0) return;
+            var ini = QtIni.Load(home.ConfigPath);
+            bool ours = (ini.Get("Layout", "pp_shader_name") ?? "").StartsWith("usum-", StringComparison.Ordinal);
+            if (index == 0)
+            {
+                if (ours)
+                {
+                    // Remove our override first; an absent snapshot means Azahar's default.
+                    ini.Remove("Layout", k => k == "pp_shader_name");
+                    string previous = home.GetState("visual_quality_previous_shader");
+                    string previousDefault = home.GetState("visual_quality_previous_shader_default");
+                    if (previous != null) ini.SetPlain("Layout", "pp_shader_name", previous);
+                    if (previousDefault != null) ini.SetPlain("Layout", "pp_shader_name\\default", previousDefault);
+                    ini.Save(home.ConfigPath);
+                }
+                var state = home.LoadState();
+                if (state.Remove("visual_quality_previous_shader_saved"))
+                {
+                    state.Remove("visual_quality_previous_shader");
+                    state.Remove("visual_quality_previous_shader_default");
+                    home.SaveState(state);
+                }
+                return;
+            }
             // Retain the saved choice when the player changes API externally;
             // never switch their API or prevent Play on Vulkan.
             if (value != "off" && UnavailableReason(home) != null) return;
             if (value != "off") Install(home, value, Shaders[index]);
-            var ini = QtIni.Load(home.ConfigPath);
+            if (value != "off" && !ours && home.GetState("visual_quality_previous_shader_saved") != "true")
+            {
+                // Persist once before taking ownership, including absent/default-valued keys.
+                var state = home.LoadState();
+                state["visual_quality_previous_shader_saved"] = "true";
+                state["visual_quality_previous_shader"] = ini.Get("Layout", "pp_shader_name") ?? "";
+                state["visual_quality_previous_shader_default"] = ini.Get("Layout", "pp_shader_name\\default") ?? "";
+                home.SaveState(state);
+            }
             ini.Set("Layout", "pp_shader_name", Shaders[index]);
             ini.Save(home.ConfigPath);
             string custom = Path.Combine(home.User, "config", "custom");

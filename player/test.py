@@ -987,6 +987,49 @@ try {
         original = op_qt.read_bytes()
         run(['set', '--home', options, 'visual_quality=keep'], 0)
         assert op_qt.read_bytes() == original and not shader_dir.exists()
+        # Separate CLI processes must retain the shader/default snapshot,
+        # then release it when returning to Keep.
+        base_config = op_qt.read_text()
+        shader_setting = 'pp_shader_name\\default=true\npp_shader_name=external\n'
+        for previous in ('pp_shader_name\\default=false\npp_shader_name=my-custom-shader\n',
+                         'pp_shader_name\\default=true\npp_shader_name=None (builtin)\n',
+                         '', 'pp_shader_name=my-custom-shader\n'):
+            op_qt.write_text(base_config.replace(shader_setting, previous))
+            expected = configparser.ConfigParser(interpolation=None)
+            expected.read(op_qt)
+            run(['set', '--home', options, 'visual_quality=sharpen'], 0)
+            run(['set', '--home', options, 'visual_quality=keep'], 0)
+            restored = configparser.ConfigParser(interpolation=None)
+            restored.read(op_qt)
+            assert dict(restored['Layout']) == dict(expected['Layout'])
+            assert 'visual_quality_previous_shader' not in state.read_text()
+            before = op_qt.read_bytes()
+            run(['set', '--home', options, 'visual_quality=keep'], 0)
+            assert op_qt.read_bytes() == before
+        # An intervening Azahar edit wins, and the next effect remembers that edit.
+        run(['set', '--home', options, 'visual_quality=sharpen'], 0)
+        edited = base_config.replace(shader_setting,
+                                    'pp_shader_name\\default=false\npp_shader_name=azahar-edit\n')
+        op_qt.write_text(edited)
+        before = op_qt.read_bytes()
+        run(['set', '--home', options, 'visual_quality=keep'], 0)
+        assert op_qt.read_bytes() == before
+        assert 'visual_quality_previous_shader' not in state.read_text()
+        run(['set', '--home', options, 'visual_quality=sharpen'], 0)
+        run(['set', '--home', options, 'visual_quality=aa'], 0)
+        run(['set', '--home', options, 'visual_quality=keep'], 0)
+        restored.read(op_qt)
+        assert restored['Layout']['pp_shader_name'] == 'azahar-edit'
+        assert restored['Layout'][r'pp_shader_name\default'] == 'false'
+        # Older launcher state has no snapshot: Keep removes our shader override.
+        op_qt.write_text(base_config.replace(shader_setting,
+                                           'pp_shader_name\\default=false\npp_shader_name=usum-sharpen\n'))
+        run(['set', '--home', options, 'visual_quality=keep'], 0)
+        restored = configparser.ConfigParser(interpolation=None)
+        restored.read(op_qt)
+        assert 'pp_shader_name' not in restored['Layout']
+        assert r'pp_shader_name\default' not in restored['Layout']
+        op_qt.write_text(base_config)
         source = (PLAYER / 'shaders/post-process.glsl').read_text()
         for choice, name, aa, sharpen in [('sharpen', 'usum-sharpen', 0, 1),
                                           ('aa', 'usum-aa', 1, 0),

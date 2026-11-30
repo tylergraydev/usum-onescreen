@@ -164,7 +164,12 @@ Visual quality offers Keep Azahar's setting (initial default), Off, Sharpen,
 Anti-aliasing (FXAA-style), and Sharpen + AA. CLI:
 `set visual_quality=keep|off|sharpen|aa|sharpen-aa`. The choice persists as
 `visual_quality` in `usum-onescreen-app.ini` and is reapplied during Setup/Play.
-Keep preserves custom shaders. Other choices write `[Layout] pp_shader_name`
+Keep leaves non-`usum-*` shaders untouched. Before applying its first effect, the
+launcher remembers the global shader value and default flag in its existing
+`usum-onescreen-app.ini` state. Returning to Keep restores them only if the current
+shader is still `usum-*`; a shader changed in Azahar is left alone. If no previous
+setting was remembered, Keep removes the `usum-*` override to use Azahar's default.
+The remembered setting is cleared after Keep. Other choices write `[Layout] pp_shader_name`
 with `pp_shader_name\default=false` and remove per-game shader overrides
 (including `\use_global`) so they inherit the launcher selection.
 Off writes exactly `None (builtin)`; installed shader files may remain unused.
