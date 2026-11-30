@@ -24,6 +24,27 @@ namespace OneScreen { namespace UI {
         return true;
     }
 
+    inline Rect QuadTileRect(const Rect &r, s32 width, s32 height)
+    {
+        const Rect clipped = Intersect(r, Rect{0, 0, width, height});
+        if (clipped.Empty()) return Rect{};
+        const s32 x = clipped.x & ~7, y = clipped.y & ~7;
+        return Rect{x, y, ((clipped.Right() + 7) & ~7) - x, ((clipped.Bottom() + 7) & ~7) - y};
+    }
+
+    // Each tile-row run includes only the touched columns, not the full atlas width.
+    inline size_t QuadTileRowOffset(const Rect &aligned, s32 width, s32 row)
+    { return (size_t)(aligned.y / 8 + row) * width * 8 * 4 + (size_t)(aligned.x / 8) * 256; }
+    inline size_t QuadTileRowBytes(const Rect &aligned) { return (size_t)aligned.w * 8 * 4; }
+    inline void CopyQuadTiles(const u8 *front, u8 *back, const Rect &aligned, s32 width)
+    {
+        for (s32 row = 0; row < aligned.h / 8; ++row)
+        {
+            const size_t at = QuadTileRowOffset(aligned, width, row);
+            std::memcpy(back + at, front + at, QuadTileRowBytes(aligned));
+        }
+    }
+
     // Clear a reused region's one-texel gutter before bilinear sampling.
     inline void ClearQuadBorder(const Rect &r, u8 *atlas, s32 width, s32 height)
     {

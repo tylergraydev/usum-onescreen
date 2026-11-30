@@ -383,7 +383,7 @@ namespace OneScreen
         return Rgb(c.r, c.g, c.b, a);
     }
 
-    // Raster's 1x rounded-fill coverage, restricted before computing corner
+    // Raster's rounded-fill coverage, restricted before computing corner
     // distances. Large sun rings otherwise visit every corner pixel even when
     // BlendPixel ultimately rejects it. Keep the original full-render path.
     static void DrawSunRing(UI::Canvas &canvas, const UI::Rect &r, int radius, UI::Color c)
@@ -411,8 +411,8 @@ namespace OneScreen
     static void DrawBackground(UI::Canvas &canvas)
     {
         const UI::Rect &a = XMenuArea;
-        canvas.FillRoundRect(a, XMenuRadius, Frame);
-        canvas.FillRoundRect(UI::Inset(a, 2), XMenuRadius - 2, SunEdge);
+        DrawSunRing(canvas, a, XMenuRadius, Frame);
+        DrawSunRing(canvas, UI::Inset(a, 2), XMenuRadius - 2, SunEdge);
         canvas.SetClip(UI::Inset(a, 2));
         const int cx = a.x + a.w / 2, cy = a.y + a.h / 2 - 8;
         static const int Rings = 10;
@@ -439,6 +439,7 @@ namespace OneScreen
     // A pill in the entry's colour: white rim, dark line, light upper half.
     static void DrawPill(UI::Canvas &canvas, const UI::Rect &r, UI::Color color)
     {
+        if (UI::Intersect(r, canvas.GetClip()).Empty()) return;
         const int radius = std::min<int>(PillRadius, r.h / 2);
         canvas.FillRoundRect(r, radius, PillRim);
         canvas.FillRoundRect(UI::Inset(r, 2), radius - 2, Mix(color, Rgb(0, 0, 0), 150));

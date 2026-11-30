@@ -1,4 +1,5 @@
 #include "UI/Motion.hpp"
+#include "UI/Theme.hpp"
 
 #include <algorithm>
 
@@ -44,6 +45,7 @@ namespace OneScreen { namespace UI { namespace Motion {
         bool valid = false, dirty = false, enabled = true;
         bool full = false;
         Rect bounds{}, damage[7]{};
+        Rect cursorBefore{}, cursorAfter{};
         GaugeState gauges[6];
     };
     static State states[3];
@@ -81,6 +83,8 @@ namespace OneScreen { namespace UI { namespace Motion {
             s.bounds.x += s.x.current - oldX;
             s.bounds.y += s.y.current - oldY;
             s.damage[0] = Union(s.damage[0], Union(old, s.bounds));
+            if (s.cursorBefore.Empty()) s.cursorBefore = old;
+            s.cursorAfter = s.bounds;
         }
         for (unsigned i = 0; i < 6; ++i)
         {
@@ -96,6 +100,7 @@ namespace OneScreen { namespace UI { namespace Motion {
             State &s = states[context];
             s.dirty = s.full = false;
             for (auto &r : s.damage) r = Rect{};
+            s.cursorBefore = s.cursorAfter = Rect{};
         }
         context = -1;
     }
@@ -128,6 +133,30 @@ namespace OneScreen { namespace UI { namespace Motion {
     Rect Damage(Screen screen, unsigned region)
     {
         return region < 7 ? Get(screen).damage[region] : Rect{};
+    }
+    Rect RedrawDamage(Screen screen, unsigned region)
+    {
+        if (screen != Screen::Party) return Damage(screen, region);
+        const State &s = Get(screen);
+        if (region >= 16) return region < 22 ? s.damage[region - 15] : Rect{};
+        // Party paints two nested, two-pixel rounded selection strokes. Keep
+        // only their old displayed and new outlines, never the intervening
+        // cards or the hollow interior. Five pixels include the inward AA.
+        const Rect r = region < 8 ? s.cursorBefore : s.cursorAfter;
+        if (r.Empty()) return Rect{};
+        const int radius = std::min(Theme::RowRadius + 3, std::min(r.w, r.h) / 2);
+        const int edge = std::min(5, radius);
+        switch (region % 8)
+        {
+        case 0: return Rect{r.x, r.y, radius, radius};
+        case 1: return Rect{r.Right() - radius, r.y, radius, radius};
+        case 2: return Rect{r.x, r.Bottom() - radius, radius, radius};
+        case 3: return Rect{r.Right() - radius, r.Bottom() - radius, radius, radius};
+        case 4: return Rect{r.x + radius, r.y, r.w - 2 * radius, edge};
+        case 5: return Rect{r.x + radius, r.Bottom() - edge, r.w - 2 * radius, edge};
+        case 6: return Rect{r.x, r.y + radius, edge, r.h - 2 * radius};
+        default: return Rect{r.Right() - edge, r.y + radius, edge, r.h - 2 * radius};
+        }
     }
     bool FullRedraw(Screen screen) { return Get(screen).full; }
     void FullBegin(Screen screen)

@@ -21,6 +21,7 @@ namespace OneScreen { namespace UI { namespace Motion {
     void CursorBounds(Screen screen, const Rect &bounds);
     int Gauge(Screen screen, unsigned slot, int hp, int maxHp, unsigned identity, const Rect &bounds = Rect{});
     Rect Damage(Screen screen, unsigned region); // cursor, then six separate bars
+    Rect RedrawDamage(Screen screen, unsigned region); // bounded painted regions, including hollow Party frames
     bool FullRedraw(Screen screen); // live motion setting/backend transition
     void FullBegin(Screen screen);
     void FullEnd(Screen screen);
@@ -38,9 +39,9 @@ namespace OneScreen { namespace UI { namespace Motion {
             FullEnd(screen);
         }
         else if (layer.CanAnimate())
-            for (unsigned i = 0; i < 7; ++i)
+            for (unsigned i = 0; i < 22; ++i)
             {
-                const Rect r = Damage(screen, i);
+                const Rect r = RedrawDamage(screen, i);
                 if (r.Empty()) continue;
                 Canvas canvas = layer.Begin(r);
                 draw(canvas);

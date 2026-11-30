@@ -1,8 +1,24 @@
 #pragma once
 #include <algorithm>
 #include <vector>
+#include <cstdio>
+#include "UI/QuadLayout.hpp"
 #include "UI/Motion.hpp"
 #include "hires_screen_smoke.hpp"
+
+namespace MotionSmokeStats {
+    inline size_t tiled = 0, tileBytes = 0;
+    struct Summary {
+        size_t tiled[3]{}, tiles[3]{}, drawn[3]{};
+        ~Summary() {
+            const char *names[] = {"X menu", "Party", "Bag"};
+            for (unsigned i = 0; i < 3; ++i)
+                if (drawn[i]) std::printf("hi-res motion %s: peak tiled=%zu B, tile runs=%zu B, redraw=%zu pixels\n",
+                    names[i], tiled[i], tiles[i], drawn[i]);
+        }
+    };
+    inline Summary summary;
+}
 
 // Exercise real renderer call sites, not just the interpolation helper.
 template<class Draw>
@@ -70,13 +86,14 @@ bool MotionRenderSmoke(OneScreen::UI::Motion::Screen screen, Draw draw)
     }
     ok = ok && partial && pixels == expected;
     M::Begin(screen); ok = ok && !M::Active(screen); M::End();
-    // Hi-res callbacks must use the same backend policy as the production
-    // callbacks: snap once, then no renderer calls or dirty publication.
+    // A backend without partial publication keeps the production snap policy:
+    // one changed redraw, then no animation redraws or dirty publication.
     const auto backend = UI::Layer::s_hiRes;
     UI::Layer::s_hiRes = UI::HiResBackend{HiResScreenSmoke::Ready, HiResScreenSmoke::Setup,
                                         HiResScreenSmoke::Present, HiResScreenSmoke::Hide};
     UI::Layer hi;
-    ok = hi.SetupHiRes(surface, area, 0, UI::MenuSlot, pixels.data(), pixels.size()) && ok;
+    const UI::Rect hiArea = screen == M::Screen::Bag ? area : UI::Rect{12, 8, 376, 224};
+    ok = hi.SetupHiRes(surface, hiArea, 0, UI::MenuSlot, pixels.data(), pixels.size()) && ok;
     ok = ok && !hi.CanAnimate();
     M::Begin(screen, true, hi.CanAnimate());
     M::Render(screen, hi, true, [&](UI::Canvas &c) { draw(c, false); }); M::End();
@@ -90,6 +107,57 @@ bool MotionRenderSmoke(OneScreen::UI::Motion::Screen screen, Draw draw)
     // A fresh full target draw must be byte-identical to the snapped target.
     UI::Canvas hiCanvas = hi.Begin(); draw(hiCanvas, true);
     ok = ok && snapped == HiResScreenSmoke::staging;
+    // Opt-in partial backend: actual screen renderers must reconstruct every
+    // intermediate 2.5x frame byte-for-byte, including staging stride guards.
+    UI::Layer::s_hiRes.presentRects = [](UI::u32, const UI::Surface &, const UI::Rect &, const UI::Rect *rects, unsigned count) {
+        for (unsigned i = 0; i < count; ++i) {
+            const auto &r = rects[i];
+            const auto tiles = UI::QuadTileRect(r, 1024, 1024);
+            MotionSmokeStats::tiled += (size_t)r.w * r.h * 4;
+            MotionSmokeStats::tileBytes += (size_t)tiles.w * tiles.h * 4;
+        }
+        return true;
+    };
+    ok = ok && hi.CanAnimate();
+    M::Begin(screen, true, hi.CanAnimate());
+    M::Render(screen, hi, true, [&](UI::Canvas &c) { draw(c, false); }); hi.Present(surface); M::End();
+    M::Begin(screen, false, hi.CanAnimate());
+    M::Render(screen, hi, true, [&](UI::Canvas &c) { draw(c, true); }); hi.Present(surface); M::End();
+    size_t maxTiled = 0, maxTiles = 0, maxDrawn = 0;
+    for (unsigned i = 0; i < M::GaugeFrames; ++i)
+    {
+        M::Begin(screen, false, hi.CanAnimate());
+        if (i == 2) { M::End(false); continue; }
+        size_t drawn = 0;
+        MotionSmokeStats::tiled = MotionSmokeStats::tileBytes = 0;
+        M::Render(screen, hi, false, [&](UI::Canvas &c) {
+            drawn += (size_t)c.GetSurface().width * c.GetSurface().height;
+            draw(c, true);
+        });
+        hi.Present(surface);
+        // Publishing a bounding union across disjoint cursor edges/bars must
+        // not upload more pixels than the bounded redraws reconstructed.
+        ok = ok && MotionSmokeStats::tiled <= drawn * 4;
+        maxTiled = std::max(maxTiled, MotionSmokeStats::tiled);
+        maxTiles = std::max(maxTiles, MotionSmokeStats::tileBytes);
+        maxDrawn = std::max(maxDrawn, drawn);
+        const auto actual = HiResScreenSmoke::staging;
+        auto reference = actual;
+        UI::Surface ref = hi.Pixels(); ref.origin = reference.data() + 64;
+        for (int y = 0; y < ref.height; ++y)
+            std::fill(ref.origin + y * ref.stepY, ref.origin + y * ref.stepY + ref.width * 4, 0);
+        UI::Canvas full(ref, hiArea.x, hiArea.y, UI::HiResScale); draw(full, true);
+        if (actual != reference) {
+            std::printf("hi-res motion mismatch: screen=%d frame=%u\n", (int)screen, i);
+            ok = false;
+        }
+        M::End();
+    }
+    const unsigned index = (unsigned)screen;
+    auto &stats = MotionSmokeStats::summary;
+    stats.tiled[index] = std::max(stats.tiled[index], maxTiled);
+    stats.tiles[index] = std::max(stats.tiles[index], maxTiles);
+    stats.drawn[index] = std::max(stats.drawn[index], maxDrawn);
     hi.Hide(); UI::Layer::s_hiRes = backend;
     SetSettings(saved);
     M::Begin(screen, true); // restore the motion-off preview context
