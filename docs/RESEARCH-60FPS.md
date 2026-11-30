@@ -4,6 +4,12 @@ Research only, 2026-11-09. No plugin code changed and no emulator was run.
 Every claim is tagged **[verified]** (seen in the code, a dump, or a source) or
 **[unverified]** (inferred or recalled, not checked).
 
+> **Decision (2026-11-10): not building it.** A 60 fps mode that runs the whole
+> game at 2x speed is not wanted, so the toggle described under "How the plugin
+> could apply it" will not be added. Backlog #26 is closed unless a way to get
+> 60 fps at normal game speed turns up. This document is kept as the record of
+> why.
+
 ## Verdict (short)
 
 - **Smooth 60 fps at normal game speed: not feasible.** The game logic is
@@ -170,6 +176,8 @@ in docs/OFFSETS.md). The field offsets `+8`/`+9` are the same (same constructor
 bytes). One address for both games is enough.
 
 ## How the plugin could apply it
+
+Not planned (see the decision at the top); kept for reference.
 
 No code patch is needed. Per-frame data write, in the plugin's frame callback:
 
