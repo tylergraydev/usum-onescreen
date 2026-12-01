@@ -1,6 +1,6 @@
 # Cutting a release
 
-`.github/workflows/release.yml` runs when a tag starting with `v` is pushed. It builds the plugin the same way as `build.yml` then builds the Windows launcher and attaches `usum-onescreen.3gx`, `UsumOneScreen-<tag>.exe` and `usum-onescreen-<tag>-windows.zip` to a **draft** GitHub Release for that tag. Nothing is published until you publish the draft.
+`.github/workflows/release.yml` runs when a tag starting with `v` is pushed. It builds the plugin the same way as `build.yml` then builds the Windows launcher and attaches `usum-onescreen.3gx`, `UsumOneScreen-<tag>.exe` and `usum-onescreen-<tag>-windows.zip` plus `ROBOTO-LICENSE.txt` and `ROBOTO-NOTICE.txt` to a **draft** GitHub Release for that tag. Nothing is published until you publish the draft.
 
 1. On `main`, set the version in `usum-onescreen.plgInfo` (`Major`, `Minor`, `Revision`) and in the `PluginMenu` line in `Sources/main.cpp`. The workflow fails if the tag doesn't equal `v<Major>.<Minor>.<Revision>` from `usum-onescreen.plgInfo`.
 2. In `CHANGELOG.md`, turn the release's `### vX.Y.Z` heading (nested under `## [Unreleased]`) into `## [X.Y.Z] - DATE`, leaving `## [Unreleased]` empty above it. Commit and push, and wait for the Build workflow (build, host tests, scenario parse) to pass on that commit. Before the first release, also work through the checklist in `docs/RELEASE-NOTES-v0.1.md` (scenario pass, controller test).
@@ -26,6 +26,16 @@ The `windows` job runs on `windows-latest` after the plugin build/tag check succ
 
 The Windows distribution may omit the licence. CI separately downloads [license.txt at tag 2126.2](https://raw.githubusercontent.com/azahar-emu/azahar/2126.2/license.txt) (19,281 bytes), verifies its git blob hash is exactly `7b0e5ad1bddc73ac44aca523174d22ee0d0dcc56`, and passes it as `-AzaharLicense`. The hash is SHA-1 of the ASCII header `blob <byte count>` followed by a NUL byte and the original file bytes, without newline conversion. A mismatch fails the job. The supplied file is included as `azahar-bundled/LICENSE-azahar.txt` and at the zip root; any licences already in the Azahar folder are kept. Local bundling requires either a licence in that folder (`COPYING` / `license*`) or `-AzaharLicense FILE`.
 
-The zip includes the launcher, plugin, player README, unmodified `azahar-bundled/`, upstream licence text and `AZAHAR-SOURCE.txt`. The source notice identifies Azahar 2126.2, GPL, and [the corresponding upstream release](https://github.com/azahar-emu/azahar/releases/tag/2126.2): `azahar-unified-source-2126.2.tar.xz`, SHA-256 `85c8b56fac703df04720125044b8ff887997911858a6cde545dfb1107ba4cd26`. Use only a clean emulator distribution, without game files, keys or a portable user folder.
+The zip includes the launcher, plugin, player README, `ROBOTO-LICENSE.txt`, `ROBOTO-NOTICE.txt`, unmodified `azahar-bundled/`, upstream licence text and `AZAHAR-SOURCE.txt`. The source notice identifies Azahar 2126.2, GPL, and [the corresponding upstream release](https://github.com/azahar-emu/azahar/releases/tag/2126.2): `azahar-unified-source-2126.2.tar.xz`, SHA-256 `85c8b56fac703df04720125044b8ff887997911858a6cde545dfb1107ba4cd26`. Use only a clean emulator distribution, without game files, keys or a portable user folder.
 
-The `release` job waits for both builds, downloads both build artifacts and creates a draft with all three assets. Publication remains manual (`--draft`); inspect the zip and test a fresh setup for each game before publishing. Local packaging uses `player/build.ps1 -AzaharDir PATH -AzaharLicense FILE`; omit `-AzaharLicense` if the folder already has a licence. Omitting `-AzaharDir` builds the launcher with first-run Azahar download. Draft notes recommend the single exe: it downloads verified Azahar 2126.2 on first run; players drag their own decrypted ROM and v1.2 update onto it, or a zip of them. Keep the zip as the offline option.
+The `release` job waits for both builds, downloads both build artifacts and creates a draft with the three binaries/archives and both Roboto notice files. Publication remains manual (`--draft`); inspect the zip and test a fresh setup for each game before publishing. Local packaging uses `player/build.ps1 -AzaharDir PATH -AzaharLicense FILE`; omit `-AzaharLicense` if the folder already has a licence. Omitting `-AzaharDir` builds the launcher with first-run Azahar download. Draft notes recommend the single exe: it downloads verified Azahar 2126.2 on first run; players drag their own decrypted ROM and v1.2 update onto it, or a zip of them. Keep the zip as the offline option.
+
+## Roboto distribution check
+
+Before publishing the draft, confirm that `ROBOTO-LICENSE.txt` and
+`ROBOTO-NOTICE.txt` are attached and present at the Windows ZIP root. Compare
+both byte-for-byte with `tools/sharp-text/LICENSE.txt` and `NOTICE.txt`.
+`player/build.ps1` copies them into `player/dist/` even without `-AzaharDir`.
+The standalone EXE embeds the plugin, but not these texts: distribute both
+notice files alongside either the EXE or the standalone `.3gx`. Keep them
+when repackaging; the release notes include this instruction.

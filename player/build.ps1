@@ -1,6 +1,6 @@
 # Builds the USUM One Screen app and puts what a player needs in dist\:
 # UsumOneScreen.exe (plugin embedded), usum-onescreen.3gx (offline zip compatibility)
-# and README.txt, optionally with an unmodified Azahar distribution.
+# README.txt and Roboto notices, optionally with an unmodified Azahar distribution.
 param([string]$AzaharDir, [string]$AzaharLicense)
 
 $ErrorActionPreference = 'Stop'
@@ -14,6 +14,9 @@ New-Item -ItemType Directory -Force $dist | Out-Null
 Copy-Item "$here\bin\Release\net48\UsumOneScreen.exe" $dist -Force
 Copy-Item $plugin $dist -Force
 Copy-Item "$here\PLAYER-README.txt" (Join-Path $dist 'README.txt') -Force
+# The embedded plugin contains Roboto-derived glyphs, even without bundled Azahar.
+Copy-Item -LiteralPath (Join-Path $here '..\tools\sharp-text\LICENSE.txt') -Destination (Join-Path $dist 'ROBOTO-LICENSE.txt') -Force
+Copy-Item -LiteralPath (Join-Path $here '..\tools\sharp-text\NOTICE.txt') -Destination (Join-Path $dist 'ROBOTO-NOTICE.txt') -Force
 
 $bundled = Join-Path $dist 'azahar-bundled'
 $sourceNotice = Join-Path $dist 'AZAHAR-SOURCE.txt'

@@ -53,10 +53,18 @@ jobs:
       - name: Build
         run: make
 
+      - name: Package Roboto notices
+        run: |
+          cp tools/sharp-text/LICENSE.txt ROBOTO-LICENSE.txt
+          cp tools/sharp-text/NOTICE.txt ROBOTO-NOTICE.txt
+
       - uses: actions/upload-artifact@v4
         with:
           name: usum-onescreen
-          path: usum-onescreen.3gx
+          path: |
+            usum-onescreen.3gx
+            ROBOTO-LICENSE.txt
+            ROBOTO-NOTICE.txt
           if-no-files-found: error
 
   windows:
@@ -166,6 +174,7 @@ jobs:
             echo "- **Windows (recommended):** \`UsumOneScreen-$TAG.exe\`. Put it in a writable folder and run it. It downloads Azahar 2126.2 on first run; drag your own decrypted ROM and v1.2 update onto it (or a zip of them). The plugin is built in."
             echo "- **Windows, offline:** \`usum-onescreen-$TAG-windows.zip\` includes Azahar 2126.2. Unzip and run \`UsumOneScreen.exe\`."
             echo "- **Manual install (any Azahar):** \`usum-onescreen.3gx\`. See [docs/PLAYING.md](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/docs/PLAYING.md)."
+            echo "- **Font licence:** the plugin contains glyphs made from Roboto (Apache-2.0). \`ROBOTO-LICENSE.txt\` and \`ROBOTO-NOTICE.txt\` are attached here and included in the offline zip; keep them with any redistribution of the plugin or the exe."
             echo
             echo "Supports Pokémon Ultra Sun and Ultra Moon (USA) v1.2. **No game files or keys are provided.**"
           } > notes.md
@@ -179,7 +188,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          ASSETS="usum-onescreen.3gx usum-onescreen-$TAG-windows.zip UsumOneScreen-$TAG.exe"
+          ASSETS="usum-onescreen.3gx usum-onescreen-$TAG-windows.zip UsumOneScreen-$TAG.exe ROBOTO-LICENSE.txt ROBOTO-NOTICE.txt"
           PRERELEASE=""
           case "$TAG" in v0.*|*-*) PRERELEASE="--prerelease" ;; esac
           if gh release view "$TAG" > /dev/null 2>&1; then
