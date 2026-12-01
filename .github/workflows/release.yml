@@ -58,7 +58,7 @@ jobs:
           cp tools/sharp-text/LICENSE.txt ROBOTO-LICENSE.txt
           cp tools/sharp-text/NOTICE.txt ROBOTO-NOTICE.txt
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: usum-onescreen
           path: |
@@ -122,7 +122,7 @@ jobs:
           Copy-Item player/dist/UsumOneScreen.exe "UsumOneScreen-$env:TAG.exe"
           Compress-Archive -Path player/dist/* -DestinationPath "usum-onescreen-$env:TAG-windows.zip"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: usum-onescreen-windows
           path: |
