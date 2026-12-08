@@ -115,6 +115,13 @@ def set_ini(text, section, key, value):
     return "\n".join(lines[:start + 1] + body + lines[end:]) + "\n"
 
 
+def camera_off(text):
+    """Test emulators never see the computer's camera, whatever the user's own Azahar uses."""
+    for camera in ("outer_right", "inner", "outer_left"):
+        text = set_ini(text, "Camera", f"camera_{camera}_name", "blank")
+    return text
+
+
 def write_config(name):
     src = APPDATA / "config"
     dst = user_dir(name) / "config"
@@ -134,7 +141,7 @@ def write_config(name):
                                 ("Data%20Storage", "use_custom_storage", "false"),
                                 ("Miscellaneous", "check_for_update_on_start", "false")]:
         text = set_ini(text, section, key, value)
-    ini.write_text(text, encoding="utf-8")
+    ini.write_text(camera_off(text), encoding="utf-8")
     # Per-game files may turn custom textures back on; force them off there too.
     for game in (dst / "custom").glob("*.ini"):
         g = game.read_text(encoding="utf-8")
@@ -375,7 +382,8 @@ def cmd_start(args):
     ini = user_dir(args.name) / "config" / "qt-config.ini"
     text = set_ini(ini.read_text(encoding="utf-8"), "System", "plugin_loader",
                    "false" if args.no_plugin else "true")
-    ini.write_text(set_ini(text, "Audio", "volume", "0"), encoding="utf-8")  # test emulators run muted
+    text = set_ini(text, "Audio", "volume", "0")  # test emulators run muted
+    ini.write_text(camera_off(text), encoding="utf-8")  # and with a blank camera, instances made earlier too
     command = [str(exe_path(args.name))]
     if args.movie:
         command += ["-p", str(Path(args.movie).resolve())]
